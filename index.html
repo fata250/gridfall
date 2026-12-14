@@ -50,6 +50,19 @@
       </div>
     </header>
 
+    <div id="bossBar" class="hidden">
+      <div class="boss-top">
+        <span class="boss-name">&#9760; OVERLORD</span>
+        <span id="bossHp" class="boss-hp">0 / 0</span>
+      </div>
+      <div class="boss-meter"><div id="bossFill"></div></div>
+    </div>
+
+    <div id="wavePreview">
+      <span class="preview-label">WAVE INTEL</span>
+      <span id="wavePreviewText">NEXT &mdash; 8 RUNNER</span>
+    </div>
+
     <div id="waveBanner" class="hidden">
       <div id="waveBannerTitle"></div>
       <div id="waveBannerSub"></div>
@@ -76,18 +89,24 @@
         <span class="shop-cost">&#9670; 90</span>
         <span class="shop-desc">slows everything in range</span>
       </button>
+      <button class="shop-card" data-type="purifier">
+        <span class="hotkey">4</span>
+        <span class="shop-name">PURIFIER</span>
+        <span class="shop-cost">&#9670; 100</span>
+        <span class="shop-desc">EMP pulse &middot; cleanses towers</span>
+      </button>
     </div>
 
     <aside id="towerPanel" class="hidden">
       <div class="panel-head">
         <div>
-          <div class="panel-kind">AGENT</div>
+          <div id="panelKind" class="panel-kind">AGENT &middot; LV1</div>
           <div id="panelName" class="panel-name">SENTRY</div>
         </div>
         <div id="panelBadge" class="rule-badge">FIRST</div>
       </div>
       <div id="panelStats" class="panel-stats"></div>
-      <div class="panel-label">RULE // TARGET PRIORITY</div>
+      <div id="ruleLabel" class="panel-label">RULE // TARGET PRIORITY</div>
       <div id="ruleRow" class="rule-row">
         <button class="rule-btn" data-rule="first">FIRST</button>
         <button class="rule-btn" data-rule="fastest">FASTEST</button>
@@ -113,6 +132,10 @@
           <span class="patch-fx">immune &middot; rate &minus;35% &middot; range &minus;15%</span>
         </button>
       </div>
+      <button id="upgradeBtn" class="btn btn-upgrade">
+        <span class="upg-main">UPGRADE &rarr; LV2 &middot; &#9670; 50</span>
+        <span class="upg-gain">DMG &times;1.6 &middot; RANGE +8% &middot; RATE +10%</span>
+      </button>
       <button id="sellBtn" class="btn btn-danger">SELL &middot; +0 &#9670;</button>
     </aside>
 
@@ -134,9 +157,9 @@
           Spammers inject fake orders into your towers. Patch their rules to resist.
         </p>
         <div class="howto">
-          <div><b>1 2 3</b> pick a tower type</div>
+          <div><b>1 2 3 4</b> pick a tower type (4 = Purifier EMP)</div>
           <div><b>CLICK</b> a cell to deploy it</div>
-          <div><b>CLICK</b> a tower to edit its rule / buy patches / sell</div>
+          <div><b>CLICK</b> a tower to edit its rule / patch / upgrade / sell</div>
           <div><b>SPACE</b> pause &middot; <b>1&times;/2&times;</b> speed &middot; <b>M</b> mute</div>
         </div>
         <button id="playBtn" class="btn btn-big">PLAY</button>

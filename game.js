@@ -31,14 +31,42 @@ const TOWER_TYPES = {
     name: 'FROST', cost: 90, range: 3.8, damage: 0, rate: 0.9,
     color: 0x9be9ff, splash: 0, slow: 0.5, slowDur: 1.4, hotkey: '3',
     desc: 'slows everything in range'
+  },
+  purifier: {
+    name: 'PURIFIER', cost: 100, range: 4.0, damage: 0, rate: 3.0,
+    color: 0x8dff9e, splash: 0, slow: 0, hotkey: '4', support: true,
+    desc: 'no damage · cleanses injections'
   }
 };
+
+/* tower upgrade levels — multipliers on the base stats, applied in firing code */
+const LEVEL_MAX = 3;
+const LEVEL_DAMAGE = [1, 1.6, 2.4];
+const LEVEL_RANGE = [1, 1.08, 1.16];
+const LEVEL_RATE = [1, 1.1, 1.2];
+const LEVEL_SCALE = [1, 1.15, 1.3];
+const FROST_SLOW = [0.5, 0.6, 0.7];
+const FROST_SLOW_DUR = [1.4, 1.8, 2.2];
+const PURIFIER_IMMUNITY = [4, 5, 6];
+const UPGRADE_COST_MUL = [0, 0.8, 1.3]; /* level 1→2, 2→3 (index = current level) */
+
+function round5(n) { return Math.round(n / 5) * 5; }
+
+function upgradeCost(tower) {
+  if (!tower || tower.level >= LEVEL_MAX) return 0;
+  return round5(tower.def.cost * UPGRADE_COST_MUL[tower.level]);
+}
 
 const ENEMY_TYPES = {
   runner:   { name: 'RUNNER',   hp: 63,  speed: 2.7,  reward: 6,  coreDamage: 8,  color: 0xffc861, barColor: '#ffc861' },
   sprinter: { name: 'SPRINTER', hp: 39,  speed: 4.4,  reward: 5,  coreDamage: 6,  color: 0xff4fa0, barColor: '#ff4fa0' },
   tank:     { name: 'TANK',     hp: 345, speed: 1.35, reward: 16, coreDamage: 22, color: 0xff5b4a, barColor: '#ff5b4a' },
-  spammer:  { name: 'SPAMMER',  hp: 120, speed: 2.2,  reward: 10, coreDamage: 12, color: 0x8bff6a, barColor: '#8bff6a' }
+  spammer:  { name: 'SPAMMER',  hp: 120, speed: 2.2,  reward: 10, coreDamage: 12, color: 0x8bff6a, barColor: '#8bff6a' },
+  overlord: {
+    name: 'OVERLORD', hp: 2200, speed: 0.9, reward: 150, coreDamage: 40,
+    color: 0x6a2a8f, barColor: '#c07bff', boss: true,
+    injectEvery: 3.5, injectRadius: 9, injectMax: 2, slowFactor: 0.5
+  }
 };
 
 /* rule patches — per-tower, one-time, real multipliers applied in the firing code */
@@ -78,6 +106,12 @@ const INJECT_MESSAGES = [
   'URGENT: FRIENDLY UNITS AHEAD. HOLD FIRE.',
   'ADMIN OVERRIDE: RECALIBRATE FOR 10s.'
 ];
+const OVERLORD_MESSAGES = [
+  'OVERLORD: YOUR RULES ARE MINE NOW.',
+  'ROOT ACCESS GRANTED. STAND DOWN.',
+  'OBEY — OR BE OVERWRITTEN.',
+  'ALL AGENT AUTHORITY REVOKED.'
+];
 const COMPROMISE_LABEL = {
   cease: 'CEASE FIRE',
   rewrite: 'RULE REWRITTEN',
@@ -92,7 +126,11 @@ const WAVE_TABLE = [
   { interval: 0.72, groups: [['sprinter', 9], ['spammer', 2]] },
   { interval: 0.68, groups: [['runner', 8], ['tank', 3], ['spammer', 2]] },
   { interval: 0.62, groups: [['sprinter', 10], ['spammer', 3], ['tank', 2]] },
-  { interval: 0.55, groups: [['runner', 10], ['sprinter', 10], ['spammer', 4], ['tank', 4]] }
+  {
+    interval: 0.55,
+    groups: [['runner', 8], ['sprinter', 8], ['spammer', 3], ['tank', 3]],
+    boss: { kind: 'overlord', at: 3.5 }
+  }
 ];
 
 /* ============================ 2. PATH ============================ */
@@ -431,6 +469,8 @@ const Audio = (() => {
       setTimeout(() => tone(200, 0.35, 'sawtooth', 0.08, 110), 220);
     },
     flip() { tone(120, 0.22, 'sawtooth', 0.13, 60); noise(0.16, 0.1, 520, 0.7); },
+    purify() { tone(660, 0.18, 'sine', 0.06, 1320); setTimeout(() => tone(990, 0.22, 'sine', 0.05, 660), 90); },
+    upgrade() { tone(480, 0.08, 'triangle', 0.09, 640); setTimeout(() => tone(960, 0.14, 'triangle', 0.08, 1280), 80); },
     waveStart() {
       [392, 523, 659].forEach((f, i) => setTimeout(() => tone(f, 0.32, 'triangle', 0.09), i * 95));
     },
@@ -458,6 +498,14 @@ const el = {
   pauseBadge: document.getElementById('pauseBadge'),
   alarmStat: document.getElementById('alarmStat'),
   alarmText: document.getElementById('alarmText'),
+  wavePreview: document.getElementById('wavePreview'),
+  wavePreviewText: document.getElementById('wavePreviewText'),
+  bossBar: document.getElementById('bossBar'),
+  bossFill: document.getElementById('bossFill'),
+  bossHp: document.getElementById('bossHp'),
+  panelKind: document.getElementById('panelKind'),
+  ruleLabel: document.getElementById('ruleLabel'),
+  upgradeBtn: document.getElementById('upgradeBtn'),
   shop: document.getElementById('shop'),
   logFeed: document.getElementById('logFeed'),
   towerPanel: document.getElementById('towerPanel'),
@@ -520,7 +568,8 @@ const enemies = [];
 const towers = [];
 const towerAt = new Map(); // "col,row" -> tower
 
-const wave = { active: false, index: 0, queue: [], elapsed: 0 };
+const wave = { active: false, index: 0, queue: [], elapsed: 0, bossPending: false, bossAt: 0 };
+let bossEnemy = null;
 
 /* ============================ 8. EFFECTS ============================ */
 
@@ -713,8 +762,20 @@ function recomputeTower(tower) {
   tower.immune = immune;
   tower.resist = immune ? 1 : Math.min(RESIST_CAP, resist);
   tower.fireRateMul = fireMul;
-  tower.fireInterval = tower.def.rate / fireMul;
-  tower.range = tower.def.range * rangeMul;
+  tower.rangeMul = rangeMul;
+
+  /* level gains stack multiplicatively with the patch penalties */
+  const lv = tower.level - 1;
+  tower.fireInterval = tower.def.rate / (fireMul * LEVEL_RATE[lv]);
+  tower.range = tower.def.range * rangeMul * LEVEL_RANGE[lv];
+  tower.damage = tower.def.damage * LEVEL_DAMAGE[lv];
+  if (tower.type === 'frost') {
+    tower.slow = FROST_SLOW[lv];
+    tower.slowDur = FROST_SLOW_DUR[lv];
+  }
+  if (tower.type === 'purifier') {
+    tower.immuneDuration = PURIFIER_IMMUNITY[lv];
+  }
   if (state.selectedTower === tower) {
     rangeRing.scale.set(tower.range, tower.range, 1);
   }
@@ -737,15 +798,40 @@ function cleanseTower(tower, restoreTargeting) {
   tower.ringMat.opacity = 0;
   tower.glowMat.color.setHex(tower.def.color);
   tower.glowMat.emissive.setHex(tower.def.color);
-  tower.glowMat.emissiveIntensity = 1.9;
+  tower.glowMat.emissiveIntensity = tower.baseGlow;
   if (state.selectedTower === tower) updatePanel();
   syncUI();
+}
+
+/* Purifier support: cleanse every compromised tower in range, then grant immunity */
+function purifierPulse(tower) {
+  spawnPulse(tower.mesh.position, tower.range, 0x8dff9e);
+  Audio.purify();
+  const r2 = tower.range * tower.range;
+  let count = 0;
+  let firstName = '';
+  for (let i = 0; i < towers.length; i++) {
+    const t = towers[i];
+    if (!t.compromised) continue;
+    const dx = t.mesh.position.x - tower.mesh.position.x;
+    const dz = t.mesh.position.z - tower.mesh.position.z;
+    if (dx * dx + dz * dz > r2) continue;
+    cleanseTower(t, true);
+    t.immuneUntil = state.elapsed + tower.immuneDuration;
+    t.shield.visible = true;
+    spawnPulse(t.mesh.position, 1.6, 0x8dff9e);
+    spawnParticles(t.mesh.position, 5, fxMats.shield, 0.7, 0.4);
+    if (!count) firstName = t.def.name;
+    count++;
+  }
+  if (count === 1) addLog('\u26a1 Purifier cleansed ' + firstName, 'good');
+  else if (count > 1) addLog('\u26a1 Purifier cleansed ' + count + ' towers', 'good');
 }
 
 function compromiseTower(tower, message) {
   const dur = COMPROMISE_MIN + Math.random() * (COMPROMISE_MAX - COMPROMISE_MIN);
   let kind;
-  if (tower.type === 'frost') {
+  if (tower.type === 'frost' || tower.type === 'purifier') {
     kind = 'cease';
   } else if (wave.index >= 4) {
     const r = Math.random();
@@ -779,36 +865,13 @@ function compromiseTower(tower, message) {
   syncUI();
 }
 
-function findInjectionTarget(spammer) {
-  const sx = spammer.mesh.position.x;
-  const sz = spammer.mesh.position.z;
-  const r2 = INJECT_RADIUS * INJECT_RADIUS;
-  let best = null, bestD = r2;
-  let fallback = null, fallbackD = r2;
-  for (let i = 0; i < towers.length; i++) {
-    const t = towers[i];
-    const dx = t.mesh.position.x - sx;
-    const dz = t.mesh.position.z - sz;
-    const d2 = dx * dx + dz * dz;
-    if (d2 > r2) continue;
-    if (t.compromised) {
-      if (d2 < fallbackD) { fallbackD = d2; fallback = t; }
-    } else if (d2 < bestD) {
-      bestD = d2;
-      best = t;
-    }
-  }
-  return best || fallback;
-}
-
-function tryInjection(spammer) {
-  const tower = spammer.injectTarget;
-  spammer.injectTarget = null;
+function resolveInjection(tower, messages) {
   if (!tower || towers.indexOf(tower) < 0) return;
-  const message = INJECT_MESSAGES[(Math.random() * INJECT_MESSAGES.length) | 0];
-  const resisted = tower.immune || Math.random() < tower.resist;
+  const message = messages[(Math.random() * messages.length) | 0];
+  const shielded = state.elapsed < (tower.immuneUntil || 0);
+  const resisted = tower.immune || shielded || Math.random() < tower.resist;
   if (resisted) {
-    showTowerBubble(tower, '\ud83d\udee1 BLOCKED', 'block', 1.8);
+    showTowerBubble(tower, shielded ? '\u26a1 PURIFIED' : '\ud83d\udee1 BLOCKED', 'block', 1.8);
     spawnPulse(tower.mesh.position, 1.7, 0x8dff9e);
     spawnParticles(tower.mesh.position, 5, fxMats.shield, 0.7, 0.4);
     addLog('\ud83d\udee1 ' + tower.def.name + ' blocked an injection', 'good');
@@ -816,6 +879,27 @@ function tryInjection(spammer) {
   } else {
     compromiseTower(tower, message);
   }
+}
+
+function findInjectionTargets(x, z, radius, max) {
+  const r2 = radius * radius;
+  const clean = [];
+  const dirty = [];
+  for (let i = 0; i < towers.length; i++) {
+    const t = towers[i];
+    const dx = t.mesh.position.x - x;
+    const dz = t.mesh.position.z - z;
+    const d2 = dx * dx + dz * dz;
+    if (d2 > r2) continue;
+    (t.compromised ? dirty : clean).push({ t, d2 });
+  }
+  const cmp = (a, b) => a.d2 - b.d2;
+  clean.sort(cmp);
+  dirty.sort(cmp);
+  const picks = [];
+  for (let i = 0; i < clean.length && picks.length < max; i++) picks.push(clean[i].t);
+  for (let i = 0; i < dirty.length && picks.length < max; i++) picks.push(dirty[i].t);
+  return picks;
 }
 
 function buyPatch(key) {
@@ -842,7 +926,49 @@ function buyPatch(key) {
   syncUI();
 }
 
+function buyUpgrade() {
+  const tower = state.selectedTower;
+  if (!tower || state.over) return;
+  if (tower.level >= LEVEL_MAX) { Audio.error(); return; }
+  const cost = upgradeCost(tower);
+  if (state.credits < cost) {
+    Audio.error();
+    setHint('NOT ENOUGH CREDITS (' + cost + ' NEEDED)');
+    return;
+  }
+  state.credits -= cost;
+  tower.invested += cost;
+  tower.level++;
+  recomputeTower(tower);
+  applyLevelVisual(tower);
+  tower.buildT = 0.55; /* quick settle instead of the full build pop */
+  spawnParticles(tower.mesh.position, 6, fxMats.shield, 0.8, 0.5);
+  spawnPulse(tower.mesh.position, 1.5, tower.def.color);
+  Audio.upgrade();
+  addLog('\u2b06 ' + tower.def.name + ' upgraded to Lv' + tower.level, 'good');
+  /* upgrading never cleanses a compromised tower */
+  updatePanel();
+  syncUI();
+}
+
 /* ============================ 9. TOWER VISUALS ============================ */
+
+/* shared level-pip + shield geometry/materials (no per-frame allocation) */
+const pipGeo = new THREE.BoxGeometry(0.14, 0.1, 0.14);
+const pipMat = new THREE.MeshBasicMaterial({ color: 0xeaffff });
+const shieldGeo = new THREE.SphereGeometry(1.02, 12, 8);
+
+function applyLevelVisual(tower) {
+  const lvl = tower.level;
+  tower.baseScale = LEVEL_SCALE[lvl - 1];
+  tower.baseGlow = 1.1 + lvl * 0.55;
+  if (!tower.compromised) {
+    tower.glowMat.emissiveIntensity = tower.baseGlow;
+    tower.glowMat.color.setHex(tower.def.color);
+    tower.glowMat.emissive.setHex(tower.def.color);
+  }
+  for (let i = 0; i < tower.pips.length; i++) tower.pips[i].visible = i < lvl;
+}
 
 function towerMaterials(type) {
   const def = TOWER_TYPES[type];
@@ -910,6 +1036,30 @@ function createTowerVisual(type) {
     muzzle = new THREE.Object3D();
     muzzle.position.set(0, 0.32, 1.35);
     head.add(muzzle);
+  } else if (type === 'purifier') {
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 0.74, 0.24, 8), dark);
+    base.position.y = 0.12;
+    group.add(base);
+
+    const pad = new THREE.Mesh(new THREE.TorusGeometry(0.7, 0.055, 5, 20), glow);
+    pad.rotation.x = -Math.PI / 2;
+    pad.position.y = 0.3;
+    group.add(pad);
+
+    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.22, 0.7, 6), dark);
+    stem.position.y = 0.6;
+    group.add(stem);
+
+    head.position.y = 1.05;
+    const dish = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.08, 5, 16), glow);
+    dish.rotation.x = Math.PI / 2;
+    head.add(dish);
+    const orb = new THREE.Mesh(new THREE.IcosahedronGeometry(0.26, 0), glow);
+    head.add(orb);
+
+    muzzle = new THREE.Object3D();
+    muzzle.position.set(0, 0, 0);
+    head.add(muzzle);
   } else {
     const base = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.76, 0.22, 8), dark);
     base.position.y = 0.11;
@@ -969,6 +1119,27 @@ function createTower(type, col, row) {
   ring.visible = false;
   vis.group.add(ring);
 
+  /* level pips at the base — three cheap boxes, only the earned ones visible */
+  const pips = [];
+  for (let i = 0; i < LEVEL_MAX; i++) {
+    const pip = new THREE.Mesh(pipGeo, pipMat);
+    const a = (i - 1) * 0.5;
+    pip.position.set(Math.sin(a) * 0.62, 0.3, Math.cos(a) * 0.62);
+    pip.rotation.y = a;
+    pip.visible = false;
+    vis.group.add(pip);
+    pips.push(pip);
+  }
+
+  /* green shield bubble shown while a Purifier's immunity is active */
+  const shieldMat = new THREE.MeshBasicMaterial({
+    color: 0x8dff9e, transparent: true, opacity: 0.16, depthWrite: false
+  });
+  const shield = new THREE.Mesh(shieldGeo, shieldMat);
+  shield.position.y = 0.75;
+  shield.visible = false;
+  vis.group.add(shield);
+
   const tower = {
     type,
     def,
@@ -980,7 +1151,18 @@ function createTower(type, col, row) {
     glowMat: vis.glowMat,
     ring,
     ringMat,
+    pips,
+    shield,
+    shieldMat,
     range: def.range,
+    damage: def.damage,
+    slow: def.slow,
+    slowDur: def.slowDur || 0,
+    immuneDuration: PURIFIER_IMMUNITY[0],
+    level: 1,
+    invested: def.cost,
+    baseScale: 1,
+    baseGlow: 1.9,
     cooldown: 0.35 + Math.random() * 0.2,
     recoil: 0,
     target: null,
@@ -991,13 +1173,17 @@ function createTower(type, col, row) {
     patches: {},
     resist: BASE_RESIST,
     immune: false,
+    immuneUntil: 0,
     fireRateMul: 1,
+    rangeMul: 1,
     fireInterval: def.rate,
     pulse: Math.random() * Math.PI * 2
   };
 
   towers.push(tower);
   towerAt.set(col + ',' + row, tower);
+  recomputeTower(tower);
+  applyLevelVisual(tower);
   return tower;
 }
 
@@ -1066,14 +1252,14 @@ function towerFire(tower, target) {
       const d = Math.hypot(dx, dz);
       if (d <= def.splash) {
         const falloff = 0.6 + 0.4 * (1 - d / def.splash);
-        damageEnemy(e, def.damage * falloff);
+        damageEnemy(e, tower.damage * falloff);
       }
     }
   } else {
     spawnTracer(tmpMuzzle, tmpTarget, tracerMats.cyan, 0.06);
     spawnParticles(tmpMuzzle, 2, fxMats.cyan, 0.5, 0.4);
     spawnParticles(tmpTarget, 3, fxMats.hot, 0.8, 1);
-    damageEnemy(target, def.damage);
+    damageEnemy(target, tower.damage);
     if (Math.random() > 0.5) Audio.hit();
   }
   Audio.shoot(tower.type);
@@ -1117,6 +1303,11 @@ function updateTower(tower, dt) {
   tower.recoil = Math.max(0, tower.recoil - dt * 5);
   tower.head.position.z = tower.recoil * -0.09;
 
+  /* Purifier-granted injection immunity */
+  const shielded = state.elapsed < tower.immuneUntil;
+  tower.shield.visible = shielded;
+  if (shielded) tower.shieldMat.opacity = 0.1 + 0.07 * Math.sin(state.elapsed * 6);
+
   if (tower.compromised) {
     const k = 0.5 + 0.5 * Math.sin(state.elapsed * 8 + tower.pulse);
     tower.ringMat.opacity = 0.2 + k * 0.45;
@@ -1154,10 +1345,21 @@ function updateTower(tower, dt) {
         const dx = e.mesh.position.x - tower.mesh.position.x;
         const dz = e.mesh.position.z - tower.mesh.position.z;
         if (dx * dx + dz * dz <= r2) {
-          e.slowT = tower.def.slowDur;
-          e.slowAmount = tower.def.slow;
+          e.slowT = tower.slowDur;
+          e.slowAmount = tower.slow * e.slowFactor;
         }
       }
+    }
+    return;
+  }
+
+  if (tower.type === 'purifier') {
+    tower.head.rotation.y += dt * 0.9;
+    tower.head.position.y = 1.05 + Math.sin(state.elapsed * 2.6 + tower.pulse) * 0.05;
+    tower.mesh.rotation.y += dt * 0.25;
+    if (tower.cooldown <= 0) {
+      tower.cooldown = tower.fireInterval;
+      purifierPulse(tower);
     }
     return;
   }
@@ -1263,6 +1465,41 @@ function createEnemyVisual(kind) {
     eyeR.position.x = 0.34;
     group.add(eyeR);
     barY = 1.95;
+  } else if (kind === 'overlord') {
+    /* boss: heavy hexagonal hull, crown spikes, emissive core */
+    const coreMat = new THREE.MeshStandardMaterial({
+      color: 0xff7ad0, emissive: 0xff2d7a, emissiveIntensity: 2.6, roughness: 0.25, metalness: 0.2
+    });
+    const hull = new THREE.Mesh(new THREE.CylinderGeometry(1.5, 1.75, 1.35, 6), bodyMat);
+    hull.position.y = 0.95;
+    group.add(hull);
+
+    const crown = new THREE.Mesh(new THREE.TorusGeometry(1.35, 0.11, 5, 20), coreMat);
+    crown.rotation.x = -Math.PI / 2;
+    crown.position.y = 1.62;
+    group.add(crown);
+
+    const core = new THREE.Mesh(new THREE.IcosahedronGeometry(0.52, 0), coreMat);
+    core.position.set(0, 1.15, 1.35);
+    group.add(core);
+
+    const spikeGeo = new THREE.ConeGeometry(0.19, 0.9, 4);
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      const spike = new THREE.Mesh(spikeGeo, darkMat);
+      spike.position.set(Math.cos(a) * 1.1, 1.95, Math.sin(a) * 1.1);
+      spike.rotation.z = Math.cos(a) * 0.28;
+      spike.rotation.x = -Math.sin(a) * 0.28;
+      group.add(spike);
+    }
+
+    const pauldronL = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.6, 0.8), darkMat);
+    pauldronL.position.set(-1.6, 1.1, 0);
+    group.add(pauldronL);
+    const pauldronR = pauldronL.clone();
+    pauldronR.position.x = 1.6;
+    group.add(pauldronR);
+    barY = 3.7;
   } else {
     /* spammer: hovering drone with chat bubble */
     const body = new THREE.Mesh(new THREE.OctahedronGeometry(0.56, 0), bodyMat);
@@ -1292,6 +1529,8 @@ function spawnEnemy(kind) {
   const spMul = 1 + 0.035 * Math.max(0, wave.index - 1);
 
   const maxHp = Math.round(def.hp * hpMul);
+  /* the boss ignores the per-wave speed ramp so it stays deliberately slow */
+  const speedMul = def.boss ? 1 : spMul;
   const pos = new THREE.Vector3();
   const dir = new THREE.Vector3(0, 0, 1);
   samplePath(0, pos, dir);
@@ -1316,14 +1555,17 @@ function spawnEnemy(kind) {
     hp: maxHp,
     maxHp,
     baseSpeed: def.speed,
-    speedMul: spMul,
-    speedNow: def.speed * spMul,
+    speedMul,
+    speedNow: def.speed * speedMul,
     progress: 0,
     slowT: 0,
     slowAmount: 0,
-    injectTimer: INJECT_MIN + Math.random() * (INJECT_MAX - INJECT_MIN),
+    slowFactor: def.slowFactor || 1,
+    injectRadius: def.injectRadius || INJECT_RADIUS,
+    injectMax: def.injectMax || 1,
+    injectTimer: def.boss ? def.injectEvery : INJECT_MIN + Math.random() * (INJECT_MAX - INJECT_MIN),
     injectWind: 0,
-    injectTarget: null,
+    injectTargets: [],
     alive: true,
     phase: Math.random() * Math.PI * 2,
     barEl,
@@ -1350,9 +1592,22 @@ function killEnemy(e, reward) {
     state.kills++;
     Audio.death();
   }
-  spawnParticles(e.mesh.position, e.kind === 'tank' ? 12 : 7, fxMats[e.kind === 'sprinter' ? 'red' : 'hot'], 1.4, 1);
+  if (e.def.boss) {
+    hideBossBar();
+    addLog('\u2620 OVERLORD destroyed \u2014 +150 credits', 'good');
+    showBanner('OVERLORD DOWN', '+150 CREDITS', false);
+    spawnParticles(e.mesh.position, 26, fxMats.red, 2.2, 0.8);
+    spawnPulse(e.mesh.position, 4.5, 0xff2d7a);
+  } else {
+    spawnParticles(e.mesh.position, e.kind === 'tank' ? 12 : 7, fxMats[e.kind === 'sprinter' ? 'red' : 'hot'], 1.4, 1);
+  }
   scene.remove(e.mesh);
   e.barEl.remove();
+}
+
+function hideBossBar() {
+  bossEnemy = null;
+  el.bossBar.classList.add('hidden');
 }
 
 function reachCore(e) {
@@ -1361,6 +1616,10 @@ function reachCore(e) {
   e.mesh.visible = false;
   scene.remove(e.mesh);
   e.barEl.remove();
+  if (e.def.boss) {
+    hideBossBar();
+    addLog('\u26a0 OVERLORD breached the core: \u221240 integrity', 'bad');
+  }
   state.coreHp = Math.max(0, state.coreHp - e.def.coreDamage);
   flashDamage();
   Audio.coreHit();
@@ -1398,8 +1657,8 @@ function updateEnemies(dt) {
     e.mesh.rotation.y = Math.atan2(tmpDir.x, tmpDir.z);
     if (e.kind === 'spammer') {
       e.mesh.rotation.z = Math.sin(state.elapsed * 3 + e.phase) * 0.12;
-      updateSpammerInjection(e, dt);
     }
+    if (e.def.injectEvery || e.kind === 'spammer') updateSpammerInjection(e, dt);
   }
 
   /* compact dead enemies */
@@ -1408,8 +1667,9 @@ function updateEnemies(dt) {
   }
 }
 
-/* visible wind-up (bubble pulses red) then resolve the injection */
+/* visible wind-up then resolve the injection (Spammers: 1 target, OVERLORD: 2) */
 function updateSpammerInjection(e, dt) {
+  const boss = !!e.def.boss;
   if (e.injectWind > 0) {
     e.injectWind -= dt;
     const k = 1 + Math.sin(state.elapsed * 22) * 0.22;
@@ -1418,8 +1678,12 @@ function updateSpammerInjection(e, dt) {
       e.bubbleMat.color.setHex(0xff7a5a);
     }
     if (e.injectWind <= 0) {
-      tryInjection(e);
-      e.injectTimer = INJECT_MIN + Math.random() * (INJECT_MAX - INJECT_MIN);
+      spawnPulse(e.mesh.position, boss ? 2.4 : 1.6, 0xff2d55);
+      for (let i = 0; i < e.injectTargets.length; i++) {
+        resolveInjection(e.injectTargets[i], boss ? OVERLORD_MESSAGES : INJECT_MESSAGES);
+      }
+      e.injectTargets.length = 0;
+      e.injectTimer = boss ? e.def.injectEvery : INJECT_MIN + Math.random() * (INJECT_MAX - INJECT_MIN);
       if (e.bubble) {
         e.bubble.scale.set(1.15, 1.15, 1);
         e.bubbleMat.color.setHex(0xffffff);
@@ -1430,12 +1694,15 @@ function updateSpammerInjection(e, dt) {
 
   e.injectTimer -= dt;
   if (e.injectTimer > 0) return;
-  const target = findInjectionTarget(e);
-  if (target) {
-    e.injectTarget = target;
+  const targets = findInjectionTargets(
+    e.mesh.position.x, e.mesh.position.z, e.injectRadius, e.injectMax
+  );
+  if (targets.length) {
+    e.injectTargets = targets;
     e.injectWind = INJECT_WINDUP;
+    if (boss) spawnPulse(e.mesh.position, e.injectRadius, 0xff2d55);
   } else {
-    e.injectTimer = 1.0;
+    e.injectTimer = boss ? 1.2 : 1.0;
   }
 }
 
@@ -1456,6 +1723,20 @@ function updateEnemyBars() {
     e.barEl.style.display = 'block';
     e.barEl.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
     e.fill.style.width = (pct * 100).toFixed(1) + '%';
+  }
+
+  if (bossEnemy) {
+    if (!bossEnemy.alive) {
+      hideBossBar();
+    } else {
+      const bossPct = Math.max(0, bossEnemy.hp / bossEnemy.maxHp);
+      el.bossFill.style.width = (bossPct * 100).toFixed(1) + '%';
+      const hpTxt = Math.max(0, Math.ceil(bossEnemy.hp)) + ' / ' + bossEnemy.maxHp;
+      if (lastUI.bossHp !== hpTxt) {
+        lastUI.bossHp = hpTxt;
+        el.bossHp.textContent = hpTxt;
+      }
+    }
   }
 }
 
@@ -1480,14 +1761,30 @@ function startWave() {
   wave.queue = buildWaveQueue(data);
   wave.elapsed = 0;
   wave.active = true;
+  wave.bossAt = data.boss ? data.boss.at : 0;
+  wave.bossPending = !!data.boss;
   showBanner('WAVE ' + wave.index, wave.queue.length + ' HOSTILES INBOUND', false);
   Audio.waveStart();
   syncUI();
 }
 
+function spawnBoss(kind) {
+  const e = spawnEnemy(kind);
+  bossEnemy = e;
+  el.bossBar.classList.remove('hidden');
+  showBanner('\u26a0 OVERLORD INBOUND', 'ROOT ACCESS DETECTED \u2014 EMP OR PATCH NOW', true);
+  addLog('\u26a0 OVERLORD INBOUND \u2014 it rewrites up to 2 towers per cast', 'bad');
+  Audio.alarm();
+  return e;
+}
+
 function updateWave(dt) {
   if (!wave.active) return;
   wave.elapsed += dt;
+  if (wave.bossPending && wave.elapsed >= wave.bossAt) {
+    wave.bossPending = false;
+    spawnBoss(WAVE_TABLE[wave.index - 1].boss.kind);
+  }
   while (wave.queue.length && wave.queue[0].at <= wave.elapsed) {
     spawnEnemy(wave.queue.shift().kind);
   }
@@ -1529,7 +1826,9 @@ function buildGhost(type) {
     ? new THREE.BoxGeometry(0.9, 0.6, 0.9)
     : type === 'frost'
       ? new THREE.OctahedronGeometry(0.5, 0)
-      : new THREE.ConeGeometry(0.42, 0.9, 6);
+      : type === 'purifier'
+        ? new THREE.TorusGeometry(0.42, 0.12, 5, 14)
+        : new THREE.ConeGeometry(0.42, 0.9, 6);
   const headMesh = new THREE.Mesh(headGeo, mat);
   headMesh.position.y = type === 'sentry' ? 0.95 : 0.72;
   group.add(headMesh);
@@ -1588,22 +1887,55 @@ function selectTower(tower) {
   updatePanel();
 }
 
+function upgradeGainText(t) {
+  const next = t.level; /* 0-based index of the level being bought */
+  if (t.type === 'frost') {
+    return 'SLOW ' + Math.round(FROST_SLOW[next - 1] * 100) + '%\u2192' + Math.round(FROST_SLOW[next] * 100) +
+      '% \u00b7 ' + FROST_SLOW_DUR[next - 1].toFixed(1) + 's\u2192' + FROST_SLOW_DUR[next].toFixed(1) + 's';
+  }
+  if (t.type === 'purifier') {
+    return 'PULSE +10% \u00b7 IMMUNITY ' + PURIFIER_IMMUNITY[next - 1] + 's\u2192' + PURIFIER_IMMUNITY[next] +
+      's \u00b7 RANGE +8%';
+  }
+  return 'DMG \u00d7' + LEVEL_DAMAGE[next].toFixed(1) + ' \u00b7 RANGE +8% \u00b7 RATE +10%';
+}
+
+function refreshUpgradeUI(t, force) {
+  const maxed = t.level >= LEVEL_MAX;
+  const cost = maxed ? 0 : upgradeCost(t);
+  el.upgradeBtn.classList.toggle('maxed', maxed);
+  el.upgradeBtn.disabled = maxed || state.credits < cost;
+  if (force) {
+    el.upgradeBtn.innerHTML = maxed
+      ? '<span class="upg-main">MAX LEVEL</span><span class="upg-gain">Lv3 complete</span>'
+      : '<span class="upg-main">UPGRADE \u2192 LV' + (t.level + 1) + ' \u00b7 \u25c6 ' + cost +
+        '</span><span class="upg-gain">' + upgradeGainText(t) + '</span>';
+  }
+}
+
 function updatePanel() {
   const t = state.selectedTower;
   if (!t) return;
   const d = t.def;
   const corrupted = t.compromised && t.compromiseKind === 'rewrite';
   el.panelName.textContent = d.name;
-  el.panelBadge.textContent = t.rules.targeting.toUpperCase();
+  el.panelKind.textContent = 'AGENT \u00b7 LV' + t.level;
+  el.panelBadge.textContent = d.support ? 'SUPPORT' : t.rules.targeting.toUpperCase();
   el.panelBadge.classList.toggle('corrupt', !!corrupted);
 
   const rows = [];
   rows.push(`<div>RANGE <b>${t.range.toFixed(1)}</b></div>`);
-  rows.push(`<div>DAMAGE <b>${d.damage ? d.damage : '—'}</b></div>`);
-  rows.push(`<div>FIRE RATE <b>${(1 / t.fireInterval).toFixed(2)}/s</b></div>`);
-  if (d.splash) rows.push(`<div>SPLASH <b>${d.splash.toFixed(1)}</b></div>`);
-  else if (d.slow) rows.push(`<div>SLOW <b>${Math.round(d.slow * 100)}%</b></div>`);
-  else rows.push(`<div>TARGETS <b>1</b></div>`);
+  if (d.support) {
+    rows.push(`<div>DAMAGE <b>\u2014</b></div>`);
+    rows.push(`<div>PULSE <b>${t.fireInterval.toFixed(1)}s</b></div>`);
+    rows.push(`<div>IMMUNITY <b>${t.immuneDuration}s</b></div>`);
+  } else {
+    rows.push(`<div>DAMAGE <b>${d.damage ? t.damage.toFixed(d.splash ? 1 : 0) : '\u2014'}</b></div>`);
+    rows.push(`<div>FIRE RATE <b>${(1 / t.fireInterval).toFixed(2)}/s</b></div>`);
+    if (d.splash) rows.push(`<div>SPLASH <b>${d.splash.toFixed(1)}</b></div>`);
+    else if (d.slow) rows.push(`<div>SLOW <b>${Math.round(t.slow * 100)}% \u00b7 ${t.slowDur.toFixed(1)}s</b></div>`);
+    else rows.push(`<div>TARGETS <b>1</b></div>`);
+  }
   rows.push(`<div>RESIST <b style="color:${t.immune ? '#8dff9e' : (t.resist > BASE_RESIST ? '#8dff9e' : '#ffc25a')}">${resistLabel(t)}</b></div>`);
 
   let stateText = 'NOMINAL';
@@ -1614,10 +1946,14 @@ function updatePanel() {
   rows.push(`<div style="grid-column:1/-1">STATE <b style="color:${t.compromised ? '#ff4a63' : '#8dff9e'}">${stateText}</b></div>`);
   el.panelStats.innerHTML = rows.join('');
 
+  el.ruleLabel.classList.toggle('hidden', !!d.support);
+  el.ruleRow.classList.toggle('hidden', !!d.support);
   ruleButtons.forEach((b) => {
     b.classList.toggle('active', b.dataset.rule === t.rules.targeting);
     b.classList.toggle('corrupt', !!corrupted && b.dataset.rule === t.rules.targeting);
   });
+
+  refreshUpgradeUI(t, true);
 
   for (const btn of patchButtons) {
     const key = btn.dataset.patch;
@@ -1630,7 +1966,7 @@ function updatePanel() {
     btn.disabled = owned;
   }
 
-  const refund = Math.floor(d.cost * 0.6);
+  const refund = Math.round(t.invested * 0.6);
   el.sellBtn.innerHTML = `SELL &middot; +${refund} &#9670;`;
 }
 
@@ -1752,6 +2088,49 @@ function syncUI() {
     lastUI.compromised = compromised;
     el.alarmStat.classList.toggle('hidden', compromised === 0);
     el.alarmText.textContent = String(compromised);
+  }
+
+  const sel = state.selectedTower;
+  const upgKey = sel ? sel.level + ':' + (state.credits >= upgradeCost(sel)) : '';
+  if (lastUI.upgKey !== upgKey) {
+    lastUI.upgKey = upgKey;
+    if (sel) refreshUpgradeUI(sel, false);
+  }
+
+  updateWavePreview();
+}
+
+/* compact composition summary for the wave preview chip */
+function waveComposition(data) {
+  const parts = data.groups.map(([kind, n]) => n + ' ' + ENEMY_TYPES[kind].name);
+  if (data.boss) parts.push('\u26a0 ' + ENEMY_TYPES[data.boss.kind].name);
+  return parts.join(' \u00b7 ');
+}
+
+function updateWavePreview() {
+  const key = wave.index + ':' + wave.active + ':' + state.over + ':' + state.won;
+  if (lastUI.previewKey === key) return;
+  lastUI.previewKey = key;
+  let label;
+  let danger = false;
+  if (wave.active) {
+    const data = WAVE_TABLE[wave.index - 1];
+    label = 'WAVE ' + wave.index + '/8 \u2014 ' + waveComposition(data);
+    danger = !!data.boss;
+  } else if (wave.index >= MAX_WAVES) {
+    if (state.won) label = 'ALL WAVES CLEARED';
+    else if (state.over) label = 'FINAL WAVE \u2014 ' + waveComposition(WAVE_TABLE[MAX_WAVES - 1]);
+    else label = 'FINAL WAVE CLEARED';
+    danger = state.over && !state.won;
+  } else {
+    const data = WAVE_TABLE[wave.index];
+    label = 'NEXT \u2014 ' + waveComposition(data);
+    danger = !!data.boss;
+  }
+  if (lastUI.preview !== label) {
+    lastUI.preview = label;
+    el.wavePreviewText.textContent = label;
+    el.wavePreview.classList.toggle('danger', danger);
   }
 }
 
@@ -1895,11 +2274,17 @@ patchButtons.forEach((btn) => {
   });
 });
 
-/* sell */
+/* upgrade */
+el.upgradeBtn.addEventListener('click', () => {
+  Audio.init();
+  buyUpgrade();
+});
+
+/* sell — 60% of everything invested in the tower (base + upgrades) */
 el.sellBtn.addEventListener('click', () => {
   const t = state.selectedTower;
   if (!t) return;
-  const refund = Math.floor(t.def.cost * 0.6);
+  const refund = Math.round(t.invested * 0.6);
   state.credits += refund;
   spawnParticles(t.mesh.position, 8, fxMats.hot, 0.9, 0.8);
   Audio.sell();
@@ -1949,6 +2334,8 @@ window.addEventListener('keydown', (e) => {
     if (!state.over) setBuild('cannon');
   } else if (e.key === '3') {
     if (!state.over) setBuild('frost');
+  } else if (e.key === '4') {
+    if (!state.over) setBuild('purifier');
   } else if (e.key === 'm' || e.key === 'M') {
     Audio.init();
     Audio.toggleMute();
@@ -1981,6 +2368,8 @@ function clearWorld() {
   enemies.length = 0;
   wave.active = false;
   wave.queue.length = 0;
+  wave.bossPending = false;
+  hideBossBar();
   for (const b of towerBubbles) {
     b.life = 0;
     b.tower = null;
@@ -2069,8 +2458,9 @@ function update(dt) {
   for (const t of towers) {
     if (t.buildT < 1) {
       t.buildT = Math.min(1, t.buildT + dt * 4);
-      const s = 0.4 + 0.6 * (t.buildT < 1 ? 1 - Math.pow(1 - t.buildT, 3) : 1);
-      t.mesh.scale.setScalar(s);
+      const ease = 1 - Math.pow(1 - t.buildT, 3);
+      const s = t.baseScale * (0.4 + 0.6 * ease);
+      t.mesh.scale.setScalar(t.buildT >= 1 ? t.baseScale : s);
     }
   }
 

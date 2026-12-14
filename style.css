@@ -168,11 +168,73 @@ html, body {
 #speedBtn.active { border-color: var(--amber); color: var(--amber); box-shadow: 0 0 12px rgba(255, 194, 90, 0.35); }
 #muteBtn.muted { color: var(--text-dim); border-color: rgba(123, 147, 168, 0.35); }
 
+/* ============================ boss bar ============================ */
+
+#bossBar {
+  position: absolute;
+  top: 74px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(460px, 46vw);
+  padding: 7px 12px 8px;
+  background: rgba(22, 5, 16, 0.88);
+  border: 1px solid rgba(255, 45, 122, 0.6);
+  box-shadow: 0 0 26px rgba(255, 45, 122, 0.3), inset 0 0 20px rgba(255, 45, 122, 0.08);
+  animation: panelIn 0.2s ease;
+}
+.boss-top { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 5px; }
+.boss-name {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.3em;
+  color: #ffd0e4;
+  text-shadow: 0 0 14px rgba(255, 45, 122, 0.9);
+}
+.boss-hp { font-size: 9px; color: #ff9dc6; font-variant-numeric: tabular-nums; letter-spacing: 0.08em; }
+.boss-meter {
+  height: 9px;
+  background: #1a0710;
+  border: 1px solid rgba(255, 45, 122, 0.35);
+  overflow: hidden;
+}
+#bossFill {
+  height: 100%;
+  width: 100%;
+  background: linear-gradient(90deg, #7a1bd0, #ff2d7a 65%, #ffa53d);
+  box-shadow: 0 0 14px rgba(255, 45, 122, 0.85);
+  transition: width 0.14s linear;
+}
+
+/* ============================ wave preview ============================ */
+
+#wavePreview {
+  position: absolute;
+  top: 72px;
+  left: 18px;
+  max-width: 320px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 6px 10px;
+  text-align: left;
+  background: rgba(5, 12, 20, 0.72);
+  border: 1px solid var(--line);
+}
+.preview-label { font-size: 7.5px; letter-spacing: 0.28em; color: var(--cyan-dim); }
+#wavePreviewText {
+  font-size: 9px;
+  letter-spacing: 0.05em;
+  line-height: 1.5;
+  color: var(--text-dim);
+}
+#wavePreview.danger { border-color: rgba(255, 45, 122, 0.55); }
+#wavePreview.danger #wavePreviewText { color: #ffb3d2; }
+
 /* ============================ wave banner ============================ */
 
 #waveBanner {
   position: absolute;
-  top: 108px;
+  top: 126px;
   left: 50%;
   transform: translateX(-50%);
   text-align: center;
@@ -394,7 +456,28 @@ html, body {
 .patch-btn.owned .patch-name::after { content: " \2713"; color: var(--green); }
 .patch-btn.owned .patch-fx { color: rgba(141, 255, 158, 0.7); }
 
-#sellBtn { width: 100%; margin-top: 12px; padding: 9px; }
+#sellBtn { width: 100%; margin-top: 8px; padding: 9px; }
+
+.btn-upgrade {
+  display: grid;
+  gap: 3px;
+  width: 100%;
+  margin-top: 12px;
+  padding: 8px;
+  text-align: left;
+  border-color: rgba(79, 230, 255, 0.55);
+  background: rgba(16, 44, 60, 0.92);
+}
+.btn-upgrade .upg-main { font-size: 10px; letter-spacing: 0.14em; color: #eafaff; }
+.btn-upgrade .upg-gain { font-size: 8px; letter-spacing: 0.05em; color: #8fe9ff; }
+.btn-upgrade:disabled { opacity: 0.4; }
+.btn-upgrade.maxed {
+  border-color: rgba(141, 255, 158, 0.55);
+  background: rgba(18, 46, 30, 0.85);
+  opacity: 1;
+}
+.btn-upgrade.maxed .upg-main { color: var(--green); }
+.btn-upgrade.maxed .upg-gain { color: rgba(141, 255, 158, 0.65); }
 
 /* ============================ injection log feed ============================ */
 
@@ -605,6 +688,21 @@ html, body {
   color: var(--text-dim);
 }
 .end-stats b { display: block; margin-top: 6px; font-size: 17px; color: #eafaff; letter-spacing: 0.06em; }
+
+@media (max-width: 1180px) {
+  #wavePreview {
+    top: 72px;
+    left: 18px;
+    max-width: 230px;
+  }
+  #bossBar {
+    top: 74px;
+    left: auto;
+    right: 18px;
+    transform: none;
+    width: min(52vw, 420px);
+  }
+}
 
 @media (max-width: 900px) {
   #stats { gap: 12px; }
