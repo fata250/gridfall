@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>GRIDFALL — Data Core Defense</title>
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <div id="viewport"></div>
+
+  <div id="hud">
+    <div id="damageFlash"></div>
+
+    <header id="topbar">
+      <div class="brand">
+        <div class="brand-title">GRIDFALL</div>
+        <div class="brand-sub">DATA CORE DEFENSE</div>
+      </div>
+
+      <div id="stats">
+        <div class="stat stat-core">
+          <span class="stat-label">CORE</span>
+          <div class="meter"><div id="coreFill"></div></div>
+          <span id="coreText" class="stat-value">100</span>
+        </div>
+        <div class="stat">
+          <span class="stat-label">CREDITS</span>
+          <span id="creditsText" class="stat-value amber">260</span>
+        </div>
+        <div class="stat">
+          <span class="stat-label">WAVE</span>
+          <span id="waveText" class="stat-value">0/8</span>
+        </div>
+        <div class="stat">
+          <span class="stat-label">HOSTILES</span>
+          <span id="enemiesText" class="stat-value">0</span>
+        </div>
+        <div class="stat stat-alarm hidden" id="alarmStat">
+          <span class="stat-label">INJECTED</span>
+          <span id="alarmText" class="stat-value alert">0</span>
+        </div>
+      </div>
+
+      <div id="controls">
+        <button id="startWaveBtn" class="btn btn-primary">START WAVE</button>
+        <button id="speedBtn" class="btn" title="Toggle speed (2x)">1&times;</button>
+        <button id="pauseBtn" class="btn" title="Pause (Space)">&#10074;&#10074;</button>
+        <button id="muteBtn" class="btn" title="Mute (M)">&#9835;</button>
+      </div>
+    </header>
+
+    <div id="waveBanner" class="hidden">
+      <div id="waveBannerTitle"></div>
+      <div id="waveBannerSub"></div>
+    </div>
+
+    <div id="pauseBadge" class="hidden">PAUSED<span>space to resume</span></div>
+
+    <div id="shop">
+      <button class="shop-card" data-type="sentry">
+        <span class="hotkey">1</span>
+        <span class="shop-name">SENTRY</span>
+        <span class="shop-cost">&#9670; 60</span>
+        <span class="shop-desc">fast &middot; single target</span>
+      </button>
+      <button class="shop-card" data-type="cannon">
+        <span class="hotkey">2</span>
+        <span class="shop-name">CANNON</span>
+        <span class="shop-cost">&#9670; 120</span>
+        <span class="shop-desc">slow &middot; splash damage</span>
+      </button>
+      <button class="shop-card" data-type="frost">
+        <span class="hotkey">3</span>
+        <span class="shop-name">FROST</span>
+        <span class="shop-cost">&#9670; 90</span>
+        <span class="shop-desc">slows everything in range</span>
+      </button>
+    </div>
+
+    <aside id="towerPanel" class="hidden">
+      <div class="panel-head">
+        <div>
+          <div class="panel-kind">AGENT</div>
+          <div id="panelName" class="panel-name">SENTRY</div>
+        </div>
+        <div id="panelBadge" class="rule-badge">FIRST</div>
+      </div>
+      <div id="panelStats" class="panel-stats"></div>
+      <div class="panel-label">RULE // TARGET PRIORITY</div>
+      <div id="ruleRow" class="rule-row">
+        <button class="rule-btn" data-rule="first">FIRST</button>
+        <button class="rule-btn" data-rule="fastest">FASTEST</button>
+        <button class="rule-btn" data-rule="strongest">STRONGEST</button>
+        <button class="rule-btn" data-rule="closest">CLOSEST</button>
+        <button class="rule-btn" data-rule="last">LAST</button>
+      </div>
+      <div class="panel-label panel-label-gap">PATCHES // RULE HARDENING</div>
+      <div id="patchRow" class="patch-row">
+        <button class="patch-btn" data-patch="verification">
+          <span class="patch-name">VERIFICATION</span>
+          <span class="patch-cost">&#9670; 40</span>
+          <span class="patch-fx">+45% resist &middot; rate &minus;10%</span>
+        </button>
+        <button class="patch-btn" data-patch="trusted">
+          <span class="patch-name">TRUSTED SOURCES</span>
+          <span class="patch-cost">&#9670; 70</span>
+          <span class="patch-fx">+75% resist &middot; rate &minus;20%</span>
+        </button>
+        <button class="patch-btn" data-patch="isolation">
+          <span class="patch-name">ISOLATION</span>
+          <span class="patch-cost">&#9670; 110</span>
+          <span class="patch-fx">immune &middot; rate &minus;35% &middot; range &minus;15%</span>
+        </button>
+      </div>
+      <button id="sellBtn" class="btn btn-danger">SELL &middot; +0 &#9670;</button>
+    </aside>
+
+    <aside id="logFeed" aria-live="polite"></aside>
+
+    <div id="hint"></div>
+  </div>
+
+  <div id="screens">
+    <section id="startScreen" class="screen">
+      <div class="screen-inner">
+        <div class="eyebrow">NEON DEFENSE PROTOCOL</div>
+        <h1>GRIDFALL</h1>
+        <p class="lede">
+          An intruder swarm is walking the data bus toward your CORE.
+          Deploy AI sentry agents, set their rules, and hold all 8 waves.
+        </p>
+        <p class="tutorial-warning">
+          Spammers inject fake orders into your towers. Patch their rules to resist.
+        </p>
+        <div class="howto">
+          <div><b>1 2 3</b> pick a tower type</div>
+          <div><b>CLICK</b> a cell to deploy it</div>
+          <div><b>CLICK</b> a tower to edit its rule / buy patches / sell</div>
+          <div><b>SPACE</b> pause &middot; <b>1&times;/2&times;</b> speed &middot; <b>M</b> mute</div>
+        </div>
+        <button id="playBtn" class="btn btn-big">PLAY</button>
+      </div>
+    </section>
+
+    <section id="endScreen" class="screen hidden">
+      <div class="screen-inner">
+        <div id="endEyebrow" class="eyebrow">SYSTEM REPORT</div>
+        <h1 id="endTitle">GRID SECURED</h1>
+        <p id="endText" class="lede"></p>
+        <div id="endStats" class="end-stats"></div>
+        <button id="restartBtn" class="btn btn-big">RESTART</button>
+      </div>
+    </section>
+  </div>
+
+  <script type="module" src="./game.js"></script>
+</body>
+</html>
