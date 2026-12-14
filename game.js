@@ -737,7 +737,7 @@ function cleanseTower(tower, restoreTargeting) {
   tower.ringMat.opacity = 0;
   tower.glowMat.color.setHex(tower.def.color);
   tower.glowMat.emissive.setHex(tower.def.color);
-  tower.glowMat.emissiveIntensity = 1.25;
+  tower.glowMat.emissiveIntensity = 1.9;
   if (state.selectedTower === tower) updatePanel();
   syncUI();
 }
@@ -849,7 +849,7 @@ function towerMaterials(type) {
   return {
     dark: stdMat('tw-dark-' + type, { color: 0x1a2634, roughness: 0.55, metalness: 0.65 }),
     glow: new THREE.MeshStandardMaterial({
-      color: def.color, emissive: def.color, emissiveIntensity: 1.25,
+      color: def.color, emissive: def.color, emissiveIntensity: 1.9,
       roughness: 0.3, metalness: 0.2
     })
   };
