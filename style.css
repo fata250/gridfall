@@ -31,6 +31,17 @@ html, body {
 #viewport { position: fixed; inset: 0; }
 #viewport canvas { display: block; }
 
+/* cinematic vignette + top glow over the 3D scene (under the HUD) */
+#viewport::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse at 50% 42%, rgba(0, 0, 0, 0) 52%, rgba(2, 6, 12, 0.55) 100%),
+    linear-gradient(180deg, rgba(53, 180, 255, 0.07), rgba(0, 0, 0, 0) 26%);
+}
+
 /* ============================ HUD shell ============================ */
 
 #hud {
@@ -615,9 +626,9 @@ html, body {
   place-items: center;
   pointer-events: auto;
   background:
-    radial-gradient(ellipse at 50% 40%, rgba(12, 30, 48, 0.55), rgba(3, 6, 11, 0.94) 70%),
+    radial-gradient(ellipse at 50% 40%, rgba(12, 30, 48, 0.38), rgba(3, 6, 11, 0.80) 72%),
     repeating-linear-gradient(0deg, rgba(79, 230, 255, 0.035) 0 1px, transparent 1px 3px);
-  backdrop-filter: blur(3px);
+  backdrop-filter: blur(2px);
 }
 
 .screen-inner {

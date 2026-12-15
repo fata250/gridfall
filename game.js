@@ -264,21 +264,68 @@ container.appendChild(renderer.domElement);
 const canvas = renderer.domElement;
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x05080f);
-scene.fog = new THREE.FogExp2(0x05080f, 0.011);
+
+/* procedural sky backdrop (screen-space): deep navy, teal horizon glow,
+   magenta nebula wash, stars — visible above the far edge of the ground */
+(function buildSkyBackdrop() {
+  const cv = document.createElement('canvas');
+  cv.width = 1024; cv.height = 512;
+  const g = cv.getContext('2d');
+  const grad = g.createLinearGradient(0, 0, 0, 512);
+  grad.addColorStop(0, '#0a1830');
+  grad.addColorStop(0.16, '#0d2c47');
+  grad.addColorStop(0.30, '#0e4a5e');
+  grad.addColorStop(0.42, '#08222f');
+  grad.addColorStop(0.62, '#050b14');
+  grad.addColorStop(1, '#03060b');
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 1024, 512);
+  /* nebula washes */
+  const neb = (x, y, r, col) => {
+    const rg = g.createRadialGradient(x, y, 0, x, y, r);
+    rg.addColorStop(0, col);
+    rg.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = rg;
+    g.fillRect(x - r, y - r, r * 2, r * 2);
+  };
+  neb(240, 70, 300, 'rgba(43,125,255,0.20)');
+  neb(790, 55, 260, 'rgba(255,61,154,0.13)');
+  neb(540, 150, 340, 'rgba(53,230,255,0.14)');
+  /* horizon glow band */
+  const hg = g.createLinearGradient(0, 120, 0, 210);
+  hg.addColorStop(0, 'rgba(53,230,255,0)');
+  hg.addColorStop(0.55, 'rgba(53,230,255,0.16)');
+  hg.addColorStop(1, 'rgba(53,230,255,0)');
+  g.fillStyle = hg;
+  g.fillRect(0, 120, 1024, 90);
+  /* stars, denser toward the top */
+  let seed = 4242;
+  const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  for (let i = 0; i < 650; i++) {
+    const x = rand() * 1024;
+    const y = Math.pow(rand(), 1.7) * 240;
+    const r = rand() < 0.06 ? 1.7 : 0.9;
+    g.fillStyle = `rgba(${190 + rand() * 65 | 0},${225 + rand() * 30 | 0},255,${0.25 + rand() * 0.7})`;
+    g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill();
+  }
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  scene.background = tex;
+})();
+scene.fog = new THREE.FogExp2(0x0a1a2a, 0.0085);
 
 const camera = new THREE.PerspectiveCamera(46, window.innerWidth / window.innerHeight, 0.5, 220);
 const CAM_BASE = new THREE.Vector3(0, 27, 22);
 camera.position.copy(CAM_BASE);
 camera.lookAt(0, 0, 1.2);
 
-const hemi = new THREE.HemisphereLight(0x4a6fa8, 0x070b12, 0.65);
+const hemi = new THREE.HemisphereLight(0x6a8fc8, 0x0d1420, 0.9);
 scene.add(hemi);
 
-const ambient = new THREE.AmbientLight(0x223349, 0.55);
+const ambient = new THREE.AmbientLight(0x2a3d5c, 0.5);
 scene.add(ambient);
 
-const sun = new THREE.DirectionalLight(0xcfe4ff, 1.55);
+const sun = new THREE.DirectionalLight(0xd8ecff, 1.7);
 sun.position.set(16, 28, 12);
 sun.castShadow = true;
 sun.shadow.mapSize.set(1024, 1024);
@@ -291,9 +338,14 @@ sun.shadow.camera.far = 80;
 sun.shadow.bias = -0.0008;
 scene.add(sun);
 
-const rimLight = new THREE.DirectionalLight(0x2b7dff, 0.5);
+const rimLight = new THREE.DirectionalLight(0x2b7dff, 0.55);
 rimLight.position.set(-18, 12, -14);
 scene.add(rimLight);
+
+/* magenta counter-rim from the back-right for neon depth */
+const rimLight2 = new THREE.DirectionalLight(0xff3d9a, 0.32);
+rimLight2.position.set(20, 9, -16);
+scene.add(rimLight2);
 
 /* ============================ 4. WORLD GEOMETRY ============================ */
 
@@ -311,10 +363,79 @@ function stdMat(key, params) {
   return m;
 }
 
-/* ground */
+/* ground — procedural canvas texture: dark terrain, faint grid, circuit
+   traces radiating from the board, radial glow under the play field */
+function makeGroundTexture() {
+  const S = 1024;
+  const cv = document.createElement('canvas');
+  cv.width = S; cv.height = S;
+  const g = cv.getContext('2d');
+  g.fillStyle = '#081120';
+  g.fillRect(0, 0, S, S);
+  let seed = 777;
+  const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  /* mottled terrain patches */
+  for (let i = 0; i < 260; i++) {
+    const x = rand() * S, y = rand() * S, r = 20 + rand() * 90;
+    const rg = g.createRadialGradient(x, y, 0, x, y, r);
+    const tone = rand() > 0.5 ? 'rgba(24,48,74,0.20)' : 'rgba(6,14,26,0.28)';
+    rg.addColorStop(0, tone);
+    rg.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = rg;
+    g.fillRect(x - r, y - r, r * 2, r * 2);
+  }
+  /* radial glow under the board (centre of the texture) */
+  const glow = g.createRadialGradient(S / 2, S / 2, 40, S / 2, S / 2, 430);
+  glow.addColorStop(0, 'rgba(53,180,255,0.20)');
+  glow.addColorStop(0.55, 'rgba(43,125,255,0.08)');
+  glow.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = glow;
+  g.fillRect(0, 0, S, S);
+  /* grid */
+  g.strokeStyle = 'rgba(79,230,255,0.07)';
+  g.lineWidth = 1;
+  for (let i = 0; i <= S; i += 32) {
+    g.beginPath(); g.moveTo(i, 0); g.lineTo(i, S); g.stroke();
+    g.beginPath(); g.moveTo(0, i); g.lineTo(S, i); g.stroke();
+  }
+  g.strokeStyle = 'rgba(79,230,255,0.13)';
+  for (let i = 0; i <= S; i += 160) {
+    g.beginPath(); g.moveTo(i, 0); g.lineTo(i, S); g.stroke();
+    g.beginPath(); g.moveTo(0, i); g.lineTo(S, i); g.stroke();
+  }
+  /* circuit traces with node dots, denser near the board */
+  for (let i = 0; i < 90; i++) {
+    let x = S / 2 + (rand() - 0.5) * 760;
+    let y = S / 2 + (rand() - 0.5) * 760;
+    g.strokeStyle = `rgba(79,230,255,${0.10 + rand() * 0.16})`;
+    g.lineWidth = 1.6;
+    g.beginPath(); g.moveTo(x, y);
+    const steps = 2 + (rand() * 3 | 0);
+    for (let s = 0; s < steps; s++) {
+      if (rand() > 0.5) x += (rand() - 0.5) * 220; else y += (rand() - 0.5) * 220;
+      g.lineTo(x, y);
+    }
+    g.stroke();
+    g.fillStyle = 'rgba(140,240,255,0.55)';
+    g.beginPath(); g.arc(x, y, 2.4, 0, Math.PI * 2); g.fill();
+  }
+  /* darken toward the edges so the plane melts into the fog */
+  const edge = g.createRadialGradient(S / 2, S / 2, 300, S / 2, S / 2, 720);
+  edge.addColorStop(0, 'rgba(4,9,17,0)');
+  edge.addColorStop(1, 'rgba(4,9,17,0.92)');
+  g.fillStyle = edge;
+  g.fillRect(0, 0, S, S);
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
 const ground = new THREE.Mesh(
-  geo('ground', () => new THREE.PlaneGeometry(COLS * CELL + 26, ROWS * CELL + 26)),
-  stdMat('ground', { color: 0x070c14, roughness: 1, metalness: 0, emissive: 0x050a12, emissiveIntensity: 0.6 })
+  geo('ground', () => new THREE.PlaneGeometry(120, 92)),
+  new THREE.MeshStandardMaterial({
+    map: makeGroundTexture(), roughness: 0.95, metalness: 0.05,
+    emissive: 0x0a1a2c, emissiveIntensity: 0.35
+  })
 );
 ground.rotation.x = -Math.PI / 2;
 ground.position.y = -0.06;
@@ -324,12 +445,12 @@ scene.add(ground);
 /* tiles */
 const tileGeo = geo('tile', () => new THREE.BoxGeometry(CELL * 0.9, 0.14, CELL * 0.9));
 const floorMat = stdMat('floor', {
-  color: 0x16212f, roughness: 0.82, metalness: 0.25,
-  emissive: 0x0a1622, emissiveIntensity: 0.7
+  color: 0x1b2a3d, roughness: 0.82, metalness: 0.25,
+  emissive: 0x0c1c2e, emissiveIntensity: 0.7
 });
 const pathMat = stdMat('path', {
-  color: 0x1d3b52, roughness: 0.6, metalness: 0.35,
-  emissive: 0x1e6580, emissiveIntensity: 0.5
+  color: 0x23506e, roughness: 0.6, metalness: 0.35,
+  emissive: 0x227a99, emissiveIntensity: 0.55
 });
 
 (function buildTiles() {
@@ -342,6 +463,12 @@ const pathMat = stdMat('path', {
   }
   const dummy = new THREE.Object3D();
 
+  /* subtle per-tile tint variation (checker + deterministic jitter) so the
+     board reads as plated metal instead of one flat slab */
+  let seed = 20240;
+  const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const tint = new THREE.Color();
+
   const floorMesh = new THREE.InstancedMesh(tileGeo, floorMat, floorCells.length);
   floorMesh.receiveShadow = true;
   floorCells.forEach(([c, r], i) => {
@@ -349,6 +476,8 @@ const pathMat = stdMat('path', {
     dummy.position.y = 0.03;
     dummy.updateMatrix();
     floorMesh.setMatrixAt(i, dummy.matrix);
+    const k = ((c + r) % 2 ? 0.88 : 1.04) * (0.92 + rand() * 0.16);
+    floorMesh.setColorAt(i, tint.setRGB(k * 0.96, k, k * 1.08));
   });
   scene.add(floorMesh);
 
@@ -360,50 +489,312 @@ const pathMat = stdMat('path', {
     dummy.scale.set(1, 1.4, 1);
     dummy.updateMatrix();
     pathMesh.setMatrixAt(i, dummy.matrix);
+    const k = 0.9 + rand() * 0.22;
+    pathMesh.setColorAt(i, tint.setRGB(k * 0.94, k, k * 1.1));
   });
   dummy.scale.set(1, 1, 1);
   scene.add(pathMesh);
 })();
 
-/* decorative skyline blocks outside the play field */
-(function buildSkyline() {
-  const blockMat = stdMat('block', {
-    color: 0x0a1420, roughness: 0.9, metalness: 0.2,
-    emissive: 0x08131f, emissiveIntensity: 0.5
-  });
-  const stripMat = stdMat('strip', {
-    color: 0x0d3b4a, roughness: 0.5, metalness: 0.3,
-    emissive: 0x2ad4ff, emissiveIntensity: 0.9
-  });
+/* ============================ 4b. ENVIRONMENT ============================
+   Background dressing only — no gameplay/balance impact. Everything is
+   procedural (canvas textures + primitives), deterministic (seeded rand),
+   and kept outside the play field so towers/enemies/path stay readable.
+   Animated bits are driven by updateEnvironment() from the render loop. */
+const envAnim = { stripMat: null, crystalMat: null, beaconMat: null, beamMat: null, dust: null, flow: null };
+
+(function buildEnvironment() {
   let seed = 1337;
   const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-  const halfW = (COLS * CELL) / 2, halfD = (ROWS * CELL) / 2;
+  const halfW = (COLS * CELL) / 2, halfD = (ROWS * CELL) / 2; /* 16 x 10 */
+  const dummy = new THREE.Object3D();
 
-  for (let i = 0; i < 26; i++) {
-    const h = 1.2 + rand() * 5.5;
-    const w = 1.2 + rand() * 2.8;
-    const d = 1.2 + rand() * 2.8;
-    const mesh = new THREE.Mesh(geo('block' + i, () => new THREE.BoxGeometry(w, h, d)), blockMat);
-    let x, z;
-    if (i % 2 === 0) {
-      x = (rand() > 0.5 ? 1 : -1) * (halfW + 2.5 + rand() * 12);
-      z = -halfD + rand() * halfD * 2;
-    } else {
-      x = -halfW + rand() * halfW * 2;
-      z = (rand() > 0.5 ? 1 : -1) * (halfD + 2.5 + rand() * 10);
+  /* ---- skyline towers with lit windows (canvas texture, emissive) ---- */
+  function makeWindowTexture() {
+    const cv = document.createElement('canvas');
+    cv.width = 128; cv.height = 256;
+    const g = cv.getContext('2d');
+    g.fillStyle = '#0b1728';
+    g.fillRect(0, 0, 128, 256);
+    let s2 = 991;
+    const r2 = () => (s2 = (s2 * 16807) % 2147483647) / 2147483647;
+    for (let y = 10; y < 246; y += 16) {
+      for (let x = 8; x < 118; x += 15) {
+        const lit = r2();
+        if (lit > 0.52) {
+          const warm = r2() > 0.78;
+          g.fillStyle = warm
+            ? `rgba(255,${170 + r2() * 50 | 0},90,${0.55 + r2() * 0.45})`
+            : `rgba(${110 + r2() * 60 | 0},${215 + r2() * 40 | 0},255,${0.5 + r2() * 0.5})`;
+        } else {
+          g.fillStyle = 'rgba(30,52,78,0.55)';
+        }
+        g.fillRect(x, y, 8, 10);
+      }
     }
-    mesh.position.set(x, h / 2 - 0.4, z);
-    mesh.rotation.y = rand() * 0.5;
-    scene.add(mesh);
+    const tex = new THREE.CanvasTexture(cv);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+  const winTex = makeWindowTexture();
+  const blockMat = new THREE.MeshStandardMaterial({
+    map: winTex, emissive: 0xbfd9ff, emissiveMap: winTex, emissiveIntensity: 0.55,
+    roughness: 0.9, metalness: 0.2
+  });
+  const roofMat = stdMat('roof', { color: 0x0d1a2c, roughness: 0.9, metalness: 0.3, emissive: 0x0a2036, emissiveIntensity: 0.5 });
+  const stripMat = stdMat('strip', {
+    color: 0x0d3b4a, roughness: 0.5, metalness: 0.3,
+    emissive: 0x2ad4ff, emissiveIntensity: 1.1
+  });
+  envAnim.stripMat = stripMat;
+  const beaconMat = new THREE.MeshBasicMaterial({ color: 0xff4a63, transparent: true, opacity: 0.9 });
+  envAnim.beaconMat = beaconMat;
+  const beaconGeo = geo('beacon', () => new THREE.SphereGeometry(0.14, 8, 8));
 
-    if (rand() > 0.45) {
-      const strip = new THREE.Mesh(geo('strip' + i, () => new THREE.BoxGeometry(w * 0.9, 0.1, 0.1)), stripMat);
-      strip.position.set(x, h * 0.55 - 0.4, z + d / 2 + 0.02);
+  /* back + side skyline; front (camera side) stays low/clear */
+  const towers = [];
+  for (let i = 0; i < 34; i++) {
+    const back = i < 20;
+    const h = back ? 3.5 + rand() * 7.5 : 1.8 + rand() * 3.6;
+    const w = 1.6 + rand() * 3.0;
+    const d = 1.6 + rand() * 3.0;
+    let x, z;
+    if (back) {
+      x = -halfW - 9 + rand() * (halfW * 2 + 18);
+      z = -(halfD + 4.5 + rand() * 8.5);
+    } else {
+      x = (rand() > 0.5 ? 1 : -1) * (halfW + 5.5 + rand() * 9);
+      z = -halfD - 4 + rand() * (halfD * 2 + 2);
+    }
+    towers.push({ x, z, w, d, h });
+    const mesh = new THREE.Mesh(
+      geo('block' + i, () => new THREE.BoxGeometry(w, h, d)),
+      [blockMat, blockMat, roofMat, roofMat, blockMat, blockMat]
+    );
+    mesh.position.set(x, h / 2 - 0.3, z);
+    mesh.rotation.y = (rand() - 0.5) * 0.35;
+    scene.add(mesh);
+    if (rand() > 0.4) {
+      const strip = new THREE.Mesh(geo('strip' + i, () => new THREE.BoxGeometry(w * 0.92, 0.09, 0.09)), stripMat);
+      strip.position.set(x, h * (0.45 + rand() * 0.4), z + d / 2 + 0.03);
       strip.rotation.y = mesh.rotation.y;
       scene.add(strip);
     }
+    if (h > 7.5) {
+      const beacon = new THREE.Mesh(beaconGeo, beaconMat);
+      beacon.position.set(x, h - 0.05, z);
+      scene.add(beacon);
+      const mast = new THREE.Mesh(geo('mast' + i, () => new THREE.CylinderGeometry(0.03, 0.03, 1.1, 5)), roofMat);
+      mast.position.set(x, h - 0.55, z);
+      scene.add(mast);
+    }
   }
+
+  /* ---- distant ridge: flattened 4-sided cones behind the skyline ---- */
+  const ridgeMat = stdMat('ridge', {
+    color: 0x14263f, roughness: 1, metalness: 0.05,
+    emissive: 0x10233d, emissiveIntensity: 0.65, flatShading: true
+  });
+  const ridgeMat2 = stdMat('ridge2', {
+    color: 0x1b1e3d, roughness: 1, metalness: 0.05,
+    emissive: 0x1a1440, emissiveIntensity: 0.6, flatShading: true
+  });
+  for (let i = 0; i < 16; i++) {
+    const h = 3 + rand() * 4.5;
+    const r = 4.5 + rand() * 5;
+    const peak = new THREE.Mesh(geo('peak' + i, () => new THREE.ConeGeometry(r, h, 4)), i % 2 ? ridgeMat : ridgeMat2);
+    peak.position.set(-42 + i * 5.6 + (rand() - 0.5) * 3, h / 2 - 0.5, -(halfD + 13 + rand() * 4));
+    peak.rotation.y = rand() * Math.PI;
+    peak.scale.z = 0.55;
+    scene.add(peak);
+  }
+
+  /* ---- data beams rising from a few skyline towers ---- */
+  const beamMat = new THREE.MeshBasicMaterial({
+    color: 0x35e6ff, transparent: true, opacity: 0.10,
+    blending: THREE.AdditiveBlending, depthWrite: false, fog: false
+  });
+  envAnim.beamMat = beamMat;
+  towers.filter(t => t.h > 6.5).slice(0, 7).forEach((t, i) => {
+    const beam = new THREE.Mesh(geo('beam' + i, () => new THREE.CylinderGeometry(0.16, 0.42, 15, 8, 1, true)), beamMat);
+    beam.position.set(t.x, t.h + 7, t.z);
+    scene.add(beam);
+  });
+
+  /* scatter helper: point outside the board rect (with margin), front kept low */
+  function scatterPoint(margin, frontMaxZ) {
+    for (let tries = 0; tries < 24; tries++) {
+      const x = (rand() - 0.5) * 62;
+      const z = -26 + rand() * (26 + frontMaxZ);
+      if (Math.abs(x) > halfW + margin || z < -(halfD + margin) || z > halfD + margin) return [x, z];
+    }
+    return [halfW + margin + 2, -halfD - margin - 2];
+  }
+
+  /* ---- glowing crystals (instanced, clustered) ---- */
+  const crystalMat = new THREE.MeshStandardMaterial({
+    color: 0x1c5a78, roughness: 0.25, metalness: 0.1, flatShading: true,
+    emissive: 0x1e9fd8, emissiveIntensity: 1.15
+  });
+  envAnim.crystalMat = crystalMat;
+  const CRYSTALS = 90;
+  const crystalMesh = new THREE.InstancedMesh(
+    geo('crystal', () => new THREE.OctahedronGeometry(0.5, 0)), crystalMat, CRYSTALS);
+  const cTint = new THREE.Color();
+  for (let i = 0; i < CRYSTALS; i++) {
+    const cluster = i % 18 === 0 ? scatterPoint(1.6, 15) : null;
+    if (cluster) scatterPoint.last = cluster;
+    const base = scatterPoint.last || scatterPoint(1.6, 15);
+    const x = base[0] + (rand() - 0.5) * 2.6;
+    const z = base[1] + (rand() - 0.5) * 2.6;
+    const s = 0.5 + rand() * 1.35;
+    dummy.position.set(x, s * 0.55, z);
+    dummy.rotation.set((rand() - 0.5) * 0.55, rand() * Math.PI, (rand() - 0.5) * 0.55);
+    dummy.scale.set(s * 0.55, s * (1.3 + rand() * 1.1), s * 0.55);
+    dummy.updateMatrix();
+    crystalMesh.setMatrixAt(i, dummy.matrix);
+    const magenta = rand() > 0.82;
+    crystalMesh.setColorAt(i, magenta ? cTint.setRGB(1.5, 0.45, 1.1) : cTint.setRGB(0.7, 1.15, 1.5));
+  }
+  dummy.rotation.set(0, 0, 0); dummy.scale.set(1, 1, 1);
+  scene.add(crystalMesh);
+
+  /* ---- rocks (instanced) ---- */
+  const rockMat = stdMat('rock', {
+    color: 0x24344a, roughness: 1, metalness: 0.05, flatShading: true,
+    emissive: 0x0c1828, emissiveIntensity: 0.5
+  });
+  const ROCKS = 70;
+  const rockMesh = new THREE.InstancedMesh(
+    geo('rock', () => new THREE.DodecahedronGeometry(0.55, 0)), rockMat, ROCKS);
+  rockMesh.receiveShadow = true;
+  for (let i = 0; i < ROCKS; i++) {
+    const [x, z] = scatterPoint(1.2, 16);
+    const s = 0.3 + rand() * 1.0;
+    dummy.position.set(x, s * 0.28, z);
+    dummy.rotation.set(rand() * 3, rand() * 3, rand() * 3);
+    dummy.scale.set(s, s * (0.55 + rand() * 0.5), s);
+    dummy.updateMatrix();
+    rockMesh.setMatrixAt(i, dummy.matrix);
+    const k = 0.75 + rand() * 0.6;
+    rockMesh.setColorAt(i, cTint.setRGB(k * 0.95, k, k * 1.12));
+  }
+  dummy.rotation.set(0, 0, 0); dummy.scale.set(1, 1, 1);
+  scene.add(rockMesh);
+
+  /* ---- monolith pillars with glowing core slit, framing the board ---- */
+  const pillarMat = stdMat('pillar', {
+    color: 0x16263c, roughness: 0.7, metalness: 0.45, flatShading: true,
+    emissive: 0x0d2138, emissiveIntensity: 0.6
+  });
+  const slitMat = stdMat('slit', {
+    color: 0x0d3b4a, roughness: 0.4, metalness: 0.2,
+    emissive: 0x35e6ff, emissiveIntensity: 1.6
+  });
+  const pillarSpots = [
+    [-halfW - 2.6, -halfD - 2.2], [halfW + 2.6, -halfD - 2.2],
+    [-halfW - 2.6, halfD + 1.6], [halfW + 2.6, halfD + 1.6],
+    [-halfW - 3.4, 0], [halfW + 3.4, 0],
+    [-7, -halfD - 3.0], [7, -halfD - 3.0]
+  ];
+  pillarSpots.forEach(([x, z], i) => {
+    const h = 2.6 + rand() * 2.2;
+    const pillar = new THREE.Mesh(geo('pillar' + i, () => new THREE.CylinderGeometry(0.42, 0.62, h, 6)), pillarMat);
+    pillar.position.set(x, h / 2 - 0.15, z);
+    pillar.rotation.y = rand() * Math.PI;
+    pillar.castShadow = true;
+    scene.add(pillar);
+    const slit = new THREE.Mesh(geo('slit' + i, () => new THREE.BoxGeometry(0.1, h * 0.72, 0.1)), slitMat);
+    slit.position.set(x, h / 2 - 0.1, z + 0.48);
+    scene.add(slit);
+    const tip = new THREE.Mesh(beaconGeo, beaconMat);
+    tip.position.set(x, h - 0.02, z);
+    scene.add(tip);
+  });
+
+  /* ---- glowing frame around the play field ---- */
+  const frameMat = stdMat('frame', {
+    color: 0x0d3b4a, roughness: 0.4, metalness: 0.3,
+    emissive: 0x1e9fd8, emissiveIntensity: 1.15
+  });
+  const fw = halfW + 0.85, fd = halfD + 0.85;
+  [[0, -fd, fw * 2, 0.14], [0, fd, fw * 2, 0.14], [-fw, 0, 0.14, fd * 2], [fw, 0, 0.14, fd * 2]]
+    .forEach(([x, z, w, d], i) => {
+      const bar = new THREE.Mesh(geo('frame' + i, () => new THREE.BoxGeometry(w, 0.16, d)), frameMat);
+      bar.position.set(x, 0.02, z);
+      scene.add(bar);
+    });
+
+  /* ---- drifting dust motes ---- */
+  const DUST = 240;
+  const dustPos = new Float32Array(DUST * 3);
+  const dustSeed = new Float32Array(DUST * 2);
+  for (let i = 0; i < DUST; i++) {
+    dustPos[i * 3] = (rand() - 0.5) * 58;
+    dustPos[i * 3 + 1] = 0.4 + rand() * 7.5;
+    dustPos[i * 3 + 2] = -24 + rand() * 42;
+    dustSeed[i * 2] = rand() * Math.PI * 2;
+    dustSeed[i * 2 + 1] = 0.25 + rand() * 0.7;
+  }
+  const dustGeo = new THREE.BufferGeometry();
+  dustGeo.setAttribute('position', new THREE.BufferAttribute(dustPos, 3));
+  const dust = new THREE.Points(dustGeo, new THREE.PointsMaterial({
+    color: 0x9fd8ff, size: 0.13, transparent: true, opacity: 0.5,
+    blending: THREE.AdditiveBlending, depthWrite: false
+  }));
+  scene.add(dust);
+  envAnim.dust = { points: dust, base: dustPos.slice(), seed: dustSeed, count: DUST };
+
+  /* ---- energy flow markers gliding along the path (direction cue) ---- */
+  const FLOW = 42;
+  const flowMesh = new THREE.InstancedMesh(
+    geo('flow', () => new THREE.OctahedronGeometry(0.17, 0)),
+    new THREE.MeshBasicMaterial({
+      color: 0x6ff2ff, transparent: true, opacity: 0.75,
+      blending: THREE.AdditiveBlending, depthWrite: false
+    }),
+    FLOW
+  );
+  flowMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  scene.add(flowMesh);
+  envAnim.flow = { mesh: flowMesh, count: FLOW, dummy: new THREE.Object3D(), pos: new THREE.Vector3(), dir: new THREE.Vector3() };
 })();
+
+let envTime = 0;
+function updateEnvironment(dt) {
+  envTime += dt;
+  const t = envTime;
+  if (envAnim.stripMat) envAnim.stripMat.emissiveIntensity = 1.05 + Math.sin(t * 1.7) * 0.3;
+  if (envAnim.crystalMat) envAnim.crystalMat.emissiveIntensity = 1.1 + Math.sin(t * 2.1) * 0.28;
+  if (envAnim.beaconMat) envAnim.beaconMat.opacity = (Math.sin(t * 2.6) > 0.25) ? 0.95 : 0.12;
+  if (envAnim.beamMat) envAnim.beamMat.opacity = 0.085 + Math.sin(t * 1.3) * 0.035;
+  const dust = envAnim.dust;
+  if (dust) {
+    const arr = dust.points.geometry.attributes.position.array;
+    for (let i = 0; i < dust.count; i++) {
+      const ph = dust.seed[i * 2], sp = dust.seed[i * 2 + 1];
+      arr[i * 3] = dust.base[i * 3] + Math.sin(t * sp + ph) * 1.1 + ((t * 0.35 * sp + ph) % 4) - 2;
+      arr[i * 3 + 1] = dust.base[i * 3 + 1] + Math.sin(t * sp * 0.8 + ph * 2) * 0.45;
+      arr[i * 3 + 2] = dust.base[i * 3 + 2] + Math.cos(t * sp * 0.6 + ph) * 0.8;
+    }
+    dust.points.geometry.attributes.position.needsUpdate = true;
+  }
+  const flow = envAnim.flow;
+  if (flow) {
+    const spacing = PATH_LENGTH / flow.count;
+    const offset = (t * 3.2) % spacing;
+    for (let i = 0; i < flow.count; i++) {
+      const d = i * spacing + offset;
+      samplePath(d, flow.pos, flow.dir);
+      flow.dummy.position.set(flow.pos.x, 0.24 + Math.sin(t * 4 + i) * 0.03, flow.pos.z);
+      flow.dummy.rotation.set(0, Math.atan2(flow.dir.x, flow.dir.z), 0);
+      flow.dummy.scale.set(0.65, 0.4, 1.9);
+      flow.dummy.updateMatrix();
+      flow.mesh.setMatrixAt(i, flow.dummy.matrix);
+    }
+    flow.mesh.instanceMatrix.needsUpdate = true;
+  }
+}
 
 /* ---- data core ---- */
 const coreGroup = new THREE.Group();
@@ -2820,6 +3211,7 @@ function animate() {
     updateBuildPop(raw);
   }
 
+  updateEnvironment(raw);
   updateGhost();
   updateEnemyBars();
   updateTowerBubbles(raw);
