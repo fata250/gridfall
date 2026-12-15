@@ -16,7 +16,7 @@
       <div class="brand">
         <div class="brand-title">GRIDFALL</div>
         <div class="brand-sub">DATA CORE DEFENSE</div>
-        <div class="brand-map" id="mapLabel">MAP 1 &mdash; SERPENTINE</div>
+        <div class="brand-map" id="mapLabel">LEVEL 1 &mdash; SERPENTINE</div>
       </div>
 
       <div id="stats">
@@ -31,7 +31,7 @@
         </div>
         <div class="stat">
           <span class="stat-label">WAVE</span>
-          <span id="waveText" class="stat-value">0/12</span>
+          <span id="waveText" class="stat-value">0/3</span>
         </div>
         <div class="stat">
           <span class="stat-label">HOSTILES</span>
@@ -151,7 +151,7 @@
         <div class="eyebrow">NEON DEFENSE PROTOCOL</div>
         <h1>GRIDFALL</h1>
         <p class="lede">
-          <b>GOAL:</b> stop the swarm from reaching your CORE and survive all 12 waves.
+          <b>GOAL:</b> stop the swarm from reaching your CORE and clear all 4 levels &mdash; each level is 3 waves, boss on wave 3.
         </p>
         <div class="howto">
           <div><b>1 2 3 4</b> pick Sentry / Cannon / Frost / Purifier</div>
@@ -163,16 +163,39 @@
         <p class="tutorial-warning">
           <b>TWIST:</b> Spammers inject fake orders that turn your towers off &mdash;
           patch towers to resist, or build a Purifier (4) to cleanse them.
-          The OVERLORD boss arrives in wave 8 and returns stronger in wave 12.
+          The OVERLORD boss arrives on wave 3 of every level (900 &rarr; 1400 HP);
+          the final OVERLORD guards the LEVEL 4 campaign finale.
         </p>
-        <div class="map-select" id="mapSelect">
-          <div class="map-select-label">SELECT MAP</div>
-          <div class="map-buttons">
-            <button class="map-btn" data-map="1">MAP 1 &mdash; SERPENTINE</button>
-            <button class="map-btn" data-map="2">MAP 2 &mdash; SWITCHBACK</button>
+        <div class="level-select" id="levelSelect">
+          <div class="level-select-label">SELECT LEVEL <span id="unlockText">&middot; 1/4 UNLOCKED</span></div>
+          <div class="level-buttons">
+            <button class="level-btn" data-level="1">
+              <span class="level-num">LEVEL 1</span>
+              <span class="level-name">SERPENTINE</span>
+              <span class="level-meta">3 waves &middot; boss 900 HP</span>
+              <span class="level-lock">&#10003; UNLOCKED</span>
+            </button>
+            <button class="level-btn" data-level="2">
+              <span class="level-num">LEVEL 2</span>
+              <span class="level-name">SWITCHBACK</span>
+              <span class="level-meta">3 waves &middot; boss 1050 HP</span>
+              <span class="level-lock">&#128274; LOCKED</span>
+            </button>
+            <button class="level-btn" data-level="3">
+              <span class="level-num">LEVEL 3</span>
+              <span class="level-name">SPIRAL</span>
+              <span class="level-meta">3 waves &middot; boss 1200 HP</span>
+              <span class="level-lock">&#128274; LOCKED</span>
+            </button>
+            <button class="level-btn" data-level="4">
+              <span class="level-num">LEVEL 4</span>
+              <span class="level-name">CROSSFIRE</span>
+              <span class="level-meta">3 waves &middot; boss 1400 HP &middot; finale</span>
+              <span class="level-lock">&#128274; LOCKED</span>
+            </button>
           </div>
         </div>
-        <button id="playBtn" class="btn btn-big">PLAY</button>
+        <button id="playBtn" class="btn btn-big">PLAY LEVEL 1</button>
       </div>
     </section>
 
@@ -182,7 +205,11 @@
         <h1 id="endTitle">GRID SECURED</h1>
         <p id="endText" class="lede"></p>
         <div id="endStats" class="end-stats"></div>
-        <button id="restartBtn" class="btn btn-big">RESTART</button>
+        <div class="end-actions">
+          <button id="nextLevelBtn" class="btn btn-big">NEXT LEVEL</button>
+          <button id="restartBtn" class="btn btn-big">REPLAY LEVEL</button>
+          <button id="menuBtn" class="btn">LEVEL SELECT</button>
+        </div>
       </div>
     </section>
   </div>

@@ -690,34 +690,58 @@ html, body {
   background: rgba(255, 74, 99, 0.07);
 }
 
-/* phase 5: map select on the start screen */
-.map-select { margin: 24px auto 0; max-width: 470px; }
-.map-select-label {
+/* phase 7: level select on the start screen */
+.level-select { margin: 20px auto 0; max-width: 500px; }
+.level-select-label {
   font-size: 9px;
   letter-spacing: 0.34em;
   color: var(--cyan-dim);
   margin-bottom: 10px;
 }
-.map-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-.map-btn {
+.level-select-label span { color: var(--cyan); }
+.level-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.level-btn {
+  display: grid;
+  gap: 2px;
   font: inherit;
-  font-size: 10px;
-  letter-spacing: 0.16em;
-  padding: 11px 10px;
+  text-align: left;
+  padding: 8px 11px;
   cursor: pointer;
   color: var(--text-dim);
   background: rgba(16, 28, 42, 0.85);
   border: 1px solid var(--line-strong);
   transition: background 0.15s, border-color 0.15s, color 0.15s;
 }
-.map-btn:hover { border-color: var(--cyan); color: #eafaff; }
-.map-btn.selected {
+.level-btn:hover:not(:disabled) { border-color: var(--cyan); color: #eafaff; }
+.level-btn .level-num { font-size: 8px; letter-spacing: 0.3em; color: var(--cyan-dim); }
+.level-btn .level-name { font-size: 11px; letter-spacing: 0.18em; color: #eafaff; }
+.level-btn .level-meta { font-size: 8px; letter-spacing: 0.08em; color: var(--text-dim); }
+.level-btn .level-lock { font-size: 8px; letter-spacing: 0.16em; color: var(--green); margin-top: 2px; }
+.level-btn.selected {
   color: #eafaff;
   border-color: var(--cyan);
   background: linear-gradient(180deg, rgba(79, 230, 255, 0.24), rgba(79, 230, 255, 0.06));
   box-shadow: 0 0 16px rgba(79, 230, 255, 0.22), inset 0 0 12px rgba(79, 230, 255, 0.12);
   text-shadow: 0 0 10px rgba(79, 230, 255, 0.6);
 }
+.level-btn.selected .level-lock { color: var(--cyan); }
+.level-btn.locked, .level-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.42;
+  filter: saturate(0.35);
+}
+.level-btn.locked .level-lock { color: var(--text-dim); }
+
+.end-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  justify-content: center;
+  align-items: center;
+  margin-top: 8px;
+}
+.end-actions .btn-big { margin-top: 18px; }
+.end-actions .btn:not(.btn-big) { margin-top: 18px; font-size: 9px; padding: 10px 14px; }
 
 .end-stats {
   margin: 26px auto 0;
