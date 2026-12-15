@@ -1881,7 +1881,8 @@ const state = {
   creditsEarned: 0,
   towersBuilt: 0,
   spammerWarned: false,
-  elapsed: 0
+  elapsed: 0,
+  empCd: 0, overCd: 0, repairCd: 0, overUntil: -1, empArmed: false
 };
 
 const enemies = [];
@@ -3083,7 +3084,12 @@ function flipFire(tower, dt) {
 }
 
 function updateTower(tower, dt) {
-  tower.cooldown -= dt;
+  tower.cooldown -= dt * (overclockActive() && !tower.compromised ? ABILITIES.overclock.rateMul : 1);
+  if (!tower.compromised) {
+    tower.glowMat.emissiveIntensity = overclockActive()
+      ? tower.baseGlow + 1.3 + Math.sin(state.elapsed * 10 + tower.pulse) * 0.5
+      : tower.baseGlow;
+  }
   tower.recoil = Math.max(0, tower.recoil - dt * 5);
   tower.head.position.z = tower.recoil * -0.09;
 
@@ -3477,6 +3483,7 @@ function spawnEnemy(kind, hpOverride) {
     progress: 0,
     slowT: 0,
     slowAmount: 0,
+    stunT: 0, stunShown: false,
     slowFactor: def.slowFactor || 1,
     injectRadius: def.injectRadius || INJECT_RADIUS,
     injectMax: def.injectMax || 1,
@@ -3573,8 +3580,17 @@ function updateEnemies(dt) {
       e.slowT -= dt;
       if (e.slowT <= 0) { e.slowT = 0; e.slowAmount = 0; }
     }
+    if (e.stunT > 0) e.stunT = Math.max(0, e.stunT - dt);
+    const stunned = e.stunT > 0;
+    if (stunned !== e.stunShown) {
+      e.stunShown = stunned;
+      e.barEl.style.boxShadow = stunned
+        ? '0 0 10px rgba(79,230,255,0.95), 0 0 4px rgba(79,230,255,0.9)'
+        : '0 0 7px rgba(0,0,0,0.85)';
+      e.barEl.style.borderColor = stunned ? 'rgba(79,230,255,0.95)' : 'rgba(255,255,255,0.55)';
+    }
     const slowMul = e.slowT > 0 ? 1 - e.slowAmount : 1;
-    e.speedNow = e.baseSpeed * e.speedMul * slowMul;
+    e.speedNow = stunned ? 0 : e.baseSpeed * e.speedMul * slowMul;
     e.progress += e.speedNow * dt;
 
     if (e.progress >= PATH_LENGTH) {
@@ -3626,7 +3642,7 @@ function updateEnemies(dt) {
         if (e.def.boss) e.anim.castScale[r].scale.z = (cast ? 0.76 : 0.62);
       }
     }
-    if (e.def.injectEvery || e.kind === 'spammer') updateSpammerInjection(e, dt);
+    if (!stunned && (e.def.injectEvery || e.kind === 'spammer')) updateSpammerInjection(e, dt);
   }
 
   /* compact dead enemies */
@@ -3861,6 +3877,7 @@ rangeRing.visible = false;
 scene.add(rangeRing);
 
 function setBuild(type) {
+  state.empArmed = false;
   state.buildType = type;
   state.selectedTower && selectTower(null);
   shopCards.forEach((c) => c.classList.toggle('selected', c.dataset.type === type));
@@ -4112,6 +4129,7 @@ function syncUI() {
   }
 
   updateWavePreview();
+  syncAbilityUI();
 }
 
 /* compact composition summary for the wave preview chip */
@@ -4148,6 +4166,121 @@ function updateWavePreview() {
   }
 }
 
+
+/* ============================ 14b. ACTIVE ABILITIES (phase 20) ============================
+   Player agency during waves: EMP stun (Q, targeted), Overclock (W),
+   Repair Core (E). Boss/tank resist EMP so it cannot trivialise the finale. */
+const ABILITIES = {
+  emp:       { cd: 30, radius: 3.2, stun: 3, stunTank: 2, stunBoss: 1 },
+  overclock: { cd: 40, dur: 6, rateMul: 1.6 },
+  repair:    { cd: 40, hp: 20, cost: 90 }
+};
+const abilityBtns = Array.from(document.querySelectorAll('.ability-btn'));
+const empRing = new THREE.Mesh(
+  new THREE.RingGeometry(ABILITIES.emp.radius - 0.09, ABILITIES.emp.radius, 48),
+  new THREE.MeshBasicMaterial({ color: 0x4fe6ff, transparent: true, opacity: 0.85,
+    side: THREE.DoubleSide, depthWrite: false }));
+empRing.rotation.x = -Math.PI / 2;
+empRing.position.y = 0.42;
+empRing.visible = false;
+scene.add(empRing);
+
+function overclockActive() { return state.elapsed < state.overUntil; }
+
+function syncAbilityUI() {
+  for (const btn of abilityBtns) {
+    const kind = btn.dataset.ability;
+    const cd = kind === 'emp' ? state.empCd : kind === 'overclock' ? state.overCd : state.repairCd;
+    const cdEl = btn.querySelector('.ability-cd');
+    let disabled = !state.running || state.over || cd > 0;
+    let label = cd > 0 ? Math.ceil(cd) + 's' : '';
+    if (kind === 'emp' && state.empArmed) { label = 'TARGET'; disabled = false; }
+    if (kind === 'overclock' && overclockActive()) {
+      label = Math.ceil(state.overUntil - state.elapsed) + 's'; disabled = true;
+    }
+    if (kind === 'repair' && (state.coreHp >= CORE_MAX_HP || state.credits < ABILITIES.repair.cost)) {
+      disabled = true;
+      if (cd <= 0) label = state.coreHp >= CORE_MAX_HP ? 'FULL' : '◆ 90';
+    }
+    btn.disabled = disabled;
+    btn.classList.toggle('armed', kind === 'emp' && state.empArmed);
+    btn.classList.toggle('active', kind === 'overclock' && overclockActive());
+    btn.classList.toggle('cooling', cd > 0);
+    btn.style.setProperty('--cdk', cd > 0 ? String(1 - cd / ABILITIES[kind].cd) : '1');
+    if (cdEl.textContent !== label) cdEl.textContent = label;
+  }
+}
+
+function armEmp() {
+  if (!state.running || state.over || state.empCd > 0) { Audio.error(); return; }
+  state.empArmed = !state.empArmed;
+  if (state.empArmed) {
+    clearBuild(); selectTower(null);
+    setHint('EMP ARMED — CLICK A SPOT TO STUN ENEMIES THERE · ESC TO CANCEL');
+    Audio.ui();
+  }
+  syncUI();
+}
+
+function castEmp(point) {
+  state.empArmed = false;
+  empRing.visible = false;
+  state.empCd = ABILITIES.emp.cd;
+  const r2 = ABILITIES.emp.radius * ABILITIES.emp.radius;
+  let hit = 0;
+  for (const e of enemies) {
+    if (!e.alive) continue;
+    const dx = e.mesh.position.x - point.x, dz = e.mesh.position.z - point.z;
+    if (dx * dx + dz * dz > r2) continue;
+    const dur = e.def.boss ? ABILITIES.emp.stunBoss
+      : e.kind === 'tank' ? ABILITIES.emp.stunTank : ABILITIES.emp.stun;
+    e.stunT = Math.max(e.stunT, dur);
+    e.injectWind = 0; /* EMP interrupts a cast in progress */
+    hit++;
+    spawnParticles(e.mesh.position, 7, fxMats.cyan, 1.3, 0.5, { up: 1.1 });
+  }
+  spawnPulse(point, ABILITIES.emp.radius, 0x4fe6ff, { life: 0.55, from: 0.15, opacity: 0.9, y: 0.44 });
+  spawnPulse(point, ABILITIES.emp.radius * 0.62, 0xffffff, { life: 0.4, from: 0.2, opacity: 0.6, y: 0.46 });
+  spawnFlash(new THREE.Vector3(point.x, 0.9, point.z), 1.5, 0x74efff, 0.22, 0.75);
+  addShake(0.14, 0.25);
+  Audio.alarm();
+  addLog('⚡ EMP strike — ' + hit + (hit === 1 ? ' hostile' : ' hostiles') + ' stunned', hit ? 'good' : 'msg');
+  syncUI();
+}
+
+function castOverclock() {
+  if (!state.running || state.over || state.overCd > 0 || overclockActive()) { Audio.error(); return; }
+  state.overCd = ABILITIES.overclock.cd;
+  state.overUntil = state.elapsed + ABILITIES.overclock.dur;
+  for (const t of towers) spawnPulse(t.mesh.position, 1.5, 0xffa53d, { life: 0.5, from: 0.3, opacity: 0.8 });
+  Audio.upgrade();
+  addLog('🔥 OVERCLOCK — all towers +60% fire rate for 6s', 'good');
+  syncUI();
+}
+
+function castRepair() {
+  if (!state.running || state.over || state.repairCd > 0 ||
+      state.coreHp >= CORE_MAX_HP || state.credits < ABILITIES.repair.cost) { Audio.error(); return; }
+  state.credits -= ABILITIES.repair.cost;
+  const healed = Math.min(ABILITIES.repair.hp, CORE_MAX_HP - state.coreHp);
+  state.coreHp += healed;
+  state.repairCd = ABILITIES.repair.cd;
+  spawnPulse(coreGroup.position, 2.6, 0x8dff9e, { life: 0.7, from: 0.25, opacity: 0.9 });
+  spawnParticles(coreGroup.position, 20, fxMats.green, 1.4, 0.6, { up: 1.6 });
+  Audio.purify();
+  addLog('✚ Core repaired +' + Math.round(healed) + ' HP (−90 credits)', 'good');
+  syncUI();
+}
+
+abilityBtns.forEach((btn) => {
+  btn.addEventListener('click', () => {
+    Audio.init();
+    if (btn.dataset.ability === 'emp') armEmp();
+    else if (btn.dataset.ability === 'overclock') castOverclock();
+    else castRepair();
+  });
+});
+
 /* ============================ 15. INPUT ============================ */
 
 const raycaster = new THREE.Raycaster();
@@ -4156,6 +4289,7 @@ const ndc = new THREE.Vector2();
 const hitPoint = new THREE.Vector3();
 let pointerInside = false;
 let mouseNX = 0, mouseNY = 0;
+let pointerClientX = 0, pointerClientY = 0;
 
 function updateHoverCell(clientX, clientY) {
   const rect = canvas.getBoundingClientRect();
@@ -4186,6 +4320,14 @@ function updateHoverCell(clientX, clientY) {
 }
 
 function updateGhost() {
+  if (state.empArmed && state.running && !state.over) {
+    const pt = groundPoint(pointerClientX, pointerClientY);
+    empRing.visible = !!pt;
+    if (pt) {
+      empRing.position.set(pt.x, 0.42, pt.z);
+      empRing.material.opacity = 0.6 + Math.sin(state.elapsed * 7) * 0.3;
+    }
+  } else empRing.visible = false;
   const col = state.hoverCol, row = state.hoverRow;
   const inBounds = col >= 0 && row >= 0 && col < COLS && row < ROWS;
 
@@ -4212,8 +4354,22 @@ function updateGhost() {
   hoverFrameMat.color.setHex(valid ? 0x4fe6ff : 0xff4a63);
 }
 
+function groundPoint(clientX, clientY) {
+  const rect = canvas.getBoundingClientRect();
+  ndc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+  ndc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+  raycaster.setFromCamera(ndc, camera);
+  const pt = new THREE.Vector3();
+  return raycaster.ray.intersectPlane(groundPlane, pt) ? pt : null;
+}
+
 function handleClick(clientX, clientY) {
   if (!state.running || state.over) return;
+  if (state.empArmed) {
+    const pt = groundPoint(clientX, clientY);
+    if (pt) castEmp(pt);
+    return;
+  }
   updateHoverCell(clientX, clientY);
   const col = state.hoverCol, row = state.hoverRow;
   if (col < 0 || row < 0 || col >= COLS || row >= ROWS) return;
@@ -4236,6 +4392,7 @@ let downX = 0, downY = 0, downValid = false;
 
 canvas.addEventListener('pointerdown', (e) => {
   if (e.button === 2) {
+    state.empArmed = false;
     clearBuild();
     selectTower(null);
     return;
@@ -4255,6 +4412,7 @@ canvas.addEventListener('pointerup', (e) => {
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 canvas.addEventListener('pointermove', (e) => {
   pointerInside = true;
+  pointerClientX = e.clientX; pointerClientY = e.clientY;
   mouseNX = (e.clientX / window.innerWidth) * 2 - 1;
   mouseNY = (e.clientY / window.innerHeight) * 2 - 1;
   if (e.pointerType !== 'touch') updateHoverCell(e.clientX, e.clientY);
@@ -4353,6 +4511,7 @@ el.muteBtn.addEventListener('click', () => {
 window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' || e.code === 'Escape') {
     e.preventDefault();
+    state.empArmed = false;
     clearBuild();
     selectTower(null);
     el.hint.classList.remove('show');
@@ -4375,6 +4534,12 @@ window.addEventListener('keydown', (e) => {
     if (!state.over) setBuild('frost');
   } else if (e.key === '4') {
     if (!state.over) setBuild('purifier');
+  } else if (e.key === 'q' || e.key === 'Q') {
+    Audio.init(); armEmp();
+  } else if (e.key === 'w' || e.key === 'W') {
+    Audio.init(); castOverclock();
+  } else if (e.key === 'e' || e.key === 'E') {
+    Audio.init(); castRepair();
   } else if (e.key === 'm' || e.key === 'M') {
     Audio.init();
     Audio.toggleMute();
@@ -4549,6 +4714,9 @@ let updateErrorLogged = false;
 
 function update(dt) {
   state.elapsed += dt;
+  state.empCd = Math.max(0, state.empCd - dt);
+  state.overCd = Math.max(0, state.overCd - dt);
+  state.repairCd = Math.max(0, state.repairCd - dt);
 
   updateWave(dt);
   updateEnemies(dt);
