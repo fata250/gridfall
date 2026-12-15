@@ -585,87 +585,225 @@ const envAnim = { stripMat: null, crystalMat: null, beaconMat: null, beamMat: nu
   const halfW = (COLS * CELL) / 2, halfD = (ROWS * CELL) / 2; /* 16 x 10 */
   const dummy = new THREE.Object3D();
 
-  /* ---- skyline towers with lit windows (canvas texture, emissive) ---- */
-  function makeWindowTexture() {
+  /* ---- skyline towers: varied silhouettes, lit-window facades, neon trim ----
+     Static dressing only (camera is fixed, no parallax). Shared unit
+     geometries scaled per part keep draw setup cheap. */
+  const FACADE_PALETTES = [
+    { top: '#10233c', bot: '#081426', density: 0.40, lit: ['#7fe6ff', '#bdf3ff', '#4fc3ff', '#ffd9a0'] },
+    { top: '#12303a', bot: '#0a1c26', density: 0.34, lit: ['#8affd8', '#7fe6ff', '#d8fff2', '#ffe2ae'] },
+    { top: '#1e1c42', bot: '#100e2c', density: 0.36, lit: ['#b49aff', '#ff8ad8', '#7fe6ff', '#e6dcff'] },
+    { top: '#2a1e38', bot: '#170f24', density: 0.30, lit: ['#ffb84d', '#ff8ad8', '#ffd9a0', '#9ad8ff'] },
+    { top: '#122a44', bot: '#0a1a2e', density: 0.38, lit: ['#ffd9a0', '#ffb84d', '#fff3d8', '#7fe6ff'] },
+    { top: '#16262f', bot: '#0b1620', density: 0.26, lit: ['#a8d8f0', '#d8ecff', '#7fb8d8', '#ffe2ae'] }
+  ];
+  function makeFacadeTexture(palette, seedStart) {
     const cv = document.createElement('canvas');
     cv.width = 128; cv.height = 256;
     const g = cv.getContext('2d');
-    g.fillStyle = '#0b1728';
-    g.fillRect(0, 0, 128, 256);
-    let s2 = 991;
+    let s2 = seedStart;
     const r2 = () => (s2 = (s2 * 16807) % 2147483647) / 2147483647;
-    for (let y = 10; y < 246; y += 16) {
-      for (let x = 8; x < 118; x += 15) {
-        const lit = r2();
-        if (lit > 0.52) {
-          const warm = r2() > 0.78;
-          g.fillStyle = warm
-            ? `rgba(255,${170 + r2() * 50 | 0},90,${0.55 + r2() * 0.45})`
-            : `rgba(${110 + r2() * 60 | 0},${215 + r2() * 40 | 0},255,${0.5 + r2() * 0.5})`;
+    const grad = g.createLinearGradient(0, 0, 0, 256);
+    grad.addColorStop(0, palette.top);
+    grad.addColorStop(1, palette.bot);
+    g.fillStyle = grad;
+    g.fillRect(0, 0, 128, 256);
+    /* vertical panel seams + a couple of darker service floors */
+    g.fillStyle = 'rgba(0,0,0,0.28)';
+    for (let x = 0; x <= 128; x += 32) g.fillRect(x, 0, 2, 256);
+    const darkFloor = 2 + (r2() * 10 | 0);
+    const cols = 8, rows = 15, cw = 128 / cols, ch = 256 / rows;
+    for (let row = 0; row < rows; row++) {
+      g.fillStyle = 'rgba(0,0,0,0.35)';
+      g.fillRect(0, row * ch, 128, 1.5);
+      for (let col = 0; col < cols; col++) {
+        const x = col * cw + 3, y = row * ch + 3.5, w = cw - 6, h = ch - 7;
+        if (row !== darkFloor && r2() < palette.density) {
+          g.globalAlpha = 0.32 + r2() * 0.5;
+          g.fillStyle = palette.lit[(r2() * palette.lit.length) | 0];
+          g.fillRect(x, y, w, h);
+          if (r2() > 0.72) { /* half-lit blind */
+            g.globalAlpha = 0.55;
+            g.fillStyle = '#0a1626';
+            g.fillRect(x, y + h * 0.55, w, h * 0.45);
+          }
+          g.globalAlpha = 1;
         } else {
-          g.fillStyle = 'rgba(30,52,78,0.55)';
+          g.fillStyle = `rgba(${34 + r2() * 22 | 0},${58 + r2() * 26 | 0},${88 + r2() * 30 | 0},0.6)`;
+          g.fillRect(x, y, w, h);
         }
-        g.fillRect(x, y, 8, 10);
       }
     }
+    /* edge shading so faces read as volumes, not flat cardboard */
+    const shade = g.createLinearGradient(0, 0, 128, 0);
+    shade.addColorStop(0, 'rgba(0,0,0,0.42)');
+    shade.addColorStop(0.18, 'rgba(0,0,0,0)');
+    shade.addColorStop(0.82, 'rgba(0,0,0,0)');
+    shade.addColorStop(1, 'rgba(0,0,0,0.42)');
+    g.fillStyle = shade;
+    g.fillRect(0, 0, 128, 256);
     const tex = new THREE.CanvasTexture(cv);
     tex.colorSpace = THREE.SRGBColorSpace;
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    tex.anisotropy = 4;
     return tex;
   }
-  const winTex = makeWindowTexture();
-  const blockMat = new THREE.MeshStandardMaterial({
-    map: winTex, emissive: 0xbfd9ff, emissiveMap: winTex, emissiveIntensity: 0.55,
-    roughness: 0.9, metalness: 0.2
-  });
-  const roofMat = stdMat('roof', { color: 0x0d1a2c, roughness: 0.9, metalness: 0.3, emissive: 0x0a2036, emissiveIntensity: 0.5 });
-  const stripMat = stdMat('strip', {
-    color: 0x0d3b4a, roughness: 0.5, metalness: 0.3,
-    emissive: 0x2ad4ff, emissiveIntensity: 1.1
-  });
-  envAnim.stripMat = stripMat;
+  const facadeTex = FACADE_PALETTES.map((p, i) => makeFacadeTexture(p, 991 + i * 733));
+  const facadeMatCache = new Map();
+  function facadeMats(paletteIdx, w, h) {
+    /* repeat windows so they stay window-sized on big/tall faces */
+    const rx = w > 3.6 ? 2 : 1;
+    const ry = h > 8 ? 2 : 1;
+    const key = paletteIdx + ':' + rx + 'x' + ry;
+    let mats = facadeMatCache.get(key);
+    if (!mats) {
+      const tex = facadeTex[paletteIdx].clone();
+      tex.repeat.set(rx, ry);
+      tex.needsUpdate = true;
+      const side = new THREE.MeshStandardMaterial({
+        map: tex, emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: 0.45,
+        roughness: 0.82, metalness: 0.25
+      });
+      mats = [side, side, roofMat, roofMat, side, side];
+      facadeMatCache.set(key, mats);
+    }
+    return mats;
+  }
+  const roofMat = stdMat('roof', { color: 0x14243c, roughness: 0.85, metalness: 0.35, emissive: 0x0d2440, emissiveIntensity: 0.55 });
+  const roofMat2 = stdMat('roof2', { color: 0x221a3d, roughness: 0.85, metalness: 0.35, emissive: 0x1a1440, emissiveIntensity: 0.55 });
+  const plinthMat = stdMat('plinth', { color: 0x0c1a2c, roughness: 0.9, metalness: 0.3, emissive: 0x0a2036, emissiveIntensity: 0.45 });
+  const NEON_COLORS = [0x2ad4ff, 0xff3d9a, 0xffb84d, 0x8a6bff, 0x3dffb0];
+  const neonMats = NEON_COLORS.map((c, i) => stdMat('neon' + i, {
+    color: 0x101418, roughness: 0.4, metalness: 0.2,
+    emissive: c, emissiveIntensity: 0.95
+  }));
+  envAnim.neonMats = neonMats;
+  envAnim.stripMat = neonMats[0];
   const beaconMat = new THREE.MeshBasicMaterial({ color: 0xff4a63, transparent: true, opacity: 0.9 });
   envAnim.beaconMat = beaconMat;
   const beaconGeo = geo('beacon', () => new THREE.SphereGeometry(0.14, 8, 8));
+  const unitBox = geo('unitBox', () => new THREE.BoxGeometry(1, 1, 1));
+  const unitCyl = geo('unitCyl', () => new THREE.CylinderGeometry(0.5, 0.5, 1, 10));
+  const taperGeo = geo('taper', () => new THREE.CylinderGeometry(0.34, 0.5, 1, 4));
+  const pyramidGeo = geo('pyramid', () => new THREE.ConeGeometry(0.72, 1, 4));
 
-  /* back + side skyline; front (camera side) stays low/clear */
+  function addPart(parent, geometry, material, sx, sy, sz, x, y, z, ry = 0) {
+    const m = new THREE.Mesh(geometry, material);
+    m.scale.set(sx, sy, sz);
+    m.position.set(x, y, z);
+    if (ry) m.rotation.y = ry;
+    parent.add(m);
+    return m;
+  }
+
+  /* back skyline in two depth layers + low side buildings;
+     front (camera side) stays clear so the board is never crowded */
   const towers = [];
-  for (let i = 0; i < 34; i++) {
-    const back = i < 24;
-    const h = back ? 3.5 + rand() * 7.5 : 1.6 + rand() * 2.6;
-    const w = 1.6 + rand() * 3.0;
-    const d = 1.6 + rand() * 3.0;
-    let x, z;
+  const BUILDINGS = 42;
+  for (let i = 0; i < BUILDINGS; i++) {
+    const back = i < 30;
+    const far = back && rand() > 0.55;
+    let x, z, w, d, h;
     if (back) {
-      x = -halfW - 11 + rand() * (halfW * 2 + 22);
-      z = -(halfD + 7 + rand() * 9);
+      x = -halfW - 14 + rand() * (halfW * 2 + 28);
+      z = far ? -(halfD + 10 + rand() * 5) : -(halfD + 5 + rand() * 4);
+      h = far ? 3.5 + rand() * 3.5 : 2.6 + rand() * 3.2;
+      w = 1.8 + rand() * (far ? 2.8 : 2.2);
+      d = 1.8 + rand() * 2.4;
     } else {
-      /* side buildings kept far out and low so they never loom over the
-         board like floating cardboard boxes */
-      x = (rand() > 0.5 ? 1 : -1) * (halfW + 11 + rand() * 10);
-      z = -halfD - 6 + rand() * (halfD * 2);
+      x = (rand() > 0.5 ? 1 : -1) * (halfW + 8 + rand() * 9);
+      z = -halfD - 4 + rand() * (halfD * 1.6);
+      h = 1.8 + rand() * 3.4;
+      w = 1.6 + rand() * 2.2;
+      d = 1.6 + rand() * 2.2;
     }
-    towers.push({ x, z, w, d, h });
-    const mesh = new THREE.Mesh(
-      geo('block' + i, () => new THREE.BoxGeometry(w, h, d)),
-      [blockMat, blockMat, roofMat, roofMat, blockMat, blockMat]
-    );
-    mesh.position.set(x, h / 2 - 0.3, z);
-    mesh.rotation.y = (rand() - 0.5) * 0.12;
-    scene.add(mesh);
-    if (rand() > 0.4) {
-      /* child of the building so the strip stays glued to its face */
-      const strip = new THREE.Mesh(geo('strip' + i, () => new THREE.BoxGeometry(w * 0.92, 0.09, 0.09)), stripMat);
-      strip.position.set(0, h * (0.45 + rand() * 0.4) - h / 2 + 0.3, d / 2 + 0.03);
-      mesh.add(strip);
+    const palette = (rand() * FACADE_PALETTES.length) | 0;
+    const neon = neonMats[(rand() * neonMats.length) | 0];
+    const roof = rand() > 0.5 ? roofMat : roofMat2;
+    const gTower = new THREE.Group();
+    gTower.position.set(x, -0.3, z);
+    gTower.rotation.y = (rand() - 0.5) * 0.1;
+    scene.add(gTower);
+
+    /* plinth + glowing base line ground the building */
+    addPart(gTower, unitBox, plinthMat, w * 1.14, 0.4, d * 1.14, 0, 0.2, 0);
+
+    const shape = rand();
+    let topY = h, topW = w, topD = d;
+    if (shape < 0.34) {
+      /* stepped: 2-3 shrinking tiers */
+      const tiers = h > 6 && rand() > 0.45 ? 3 : 2;
+      let y = 0, tw = w, td = d, remain = h;
+      for (let t = 0; t < tiers; t++) {
+        const th = t === tiers - 1 ? remain : h * (0.42 + rand() * 0.18);
+        addPart(gTower, unitBox, facadeMats(palette, tw, th), tw, th, td, 0, y + th / 2, 0);
+        /* neon ledge where the tier steps in */
+        if (t < tiers - 1) addPart(gTower, unitBox, neon, tw * 0.96, 0.08, 0.08, 0, y + th, td / 2 + 0.04);
+        y += th; remain -= th;
+        tw *= 0.74 + rand() * 0.1; td *= 0.74 + rand() * 0.1;
+        topW = tw; topD = td;
+      }
+      topY = h;
+    } else if (shape < 0.54) {
+      /* tapered slab (4-sided frustum, flat faces to camera) */
+      const body = addPart(gTower, taperGeo, facadeMats(palette, w, h)[4],
+        w * 1.42, h, d * 1.42, 0, h / 2, 0, Math.PI / 4);
+      body.material = facadeMats(palette, w, h)[4];
+      topW = w * 0.68; topD = d * 0.68;
+      addPart(gTower, unitBox, roof, topW * 1.06, 0.22, topD * 1.06, 0, h + 0.08, 0);
+      topY = h + 0.19;
+    } else if (shape < 0.76) {
+      /* main slab + shorter side wing (L silhouette) */
+      addPart(gTower, unitBox, facadeMats(palette, w, h), w, h, d, 0, h / 2, 0);
+      const wingW = w * (0.42 + rand() * 0.2), wingH = h * (0.5 + rand() * 0.25);
+      const sideSign = rand() > 0.5 ? 1 : -1;
+      addPart(gTower, unitBox, facadeMats((palette + 2) % FACADE_PALETTES.length, wingW, wingH),
+        wingW, wingH, d * 0.82, sideSign * (w / 2 + wingW / 2 - 0.06), wingH / 2, (rand() - 0.5) * 0.4);
+      addPart(gTower, unitBox, roof, wingW * 1.04, 0.18, d * 0.86,
+        sideSign * (w / 2 + wingW / 2 - 0.06), wingH + 0.06, 0);
+    } else {
+      /* crowned slab: inset crown block or pyramid cap */
+      const bodyH = h * 0.86;
+      addPart(gTower, unitBox, facadeMats(palette, w, bodyH), w, bodyH, d, 0, bodyH / 2, 0);
+      if (rand() > 0.5) {
+        topW = w * 0.62; topD = d * 0.62;
+        addPart(gTower, unitBox, facadeMats(palette, topW, h - bodyH), topW, h - bodyH, topD, 0, bodyH + (h - bodyH) / 2, 0);
+        addPart(gTower, unitBox, neon, w * 0.97, 0.09, 0.09, 0, bodyH, d / 2 + 0.04);
+      } else {
+        const capH = Math.min(1.5, h * 0.22);
+        addPart(gTower, pyramidGeo, roof, w * 1.02, capH, d * 1.02, 0, bodyH + capH / 2, 0, Math.PI / 4);
+        topW = w * 0.3; topD = d * 0.3;
+        topY = bodyH + capH;
+      }
     }
-    if (h > 7.5) {
+
+    /* neon corner spine + crown line (front face) */
+    const spineX = (rand() > 0.5 ? 1 : -1) * (w / 2 - 0.05);
+    addPart(gTower, unitBox, neon, 0.07, h * 0.9, 0.07, spineX, h * 0.47, d / 2 + 0.04);
+    if (rand() > 0.72) {
+      addPart(gTower, unitBox, neon, 0.07, h * 0.9, 0.07, -spineX, h * 0.47, d / 2 + 0.04);
+    }
+    addPart(gTower, unitBox, neon, Math.min(w, topW * 1.5) * 0.94, 0.09, 0.09, 0, Math.min(topY, h) - 0.12, d / 2 + 0.04);
+    /* one mid-height light band on taller towers */
+    if (h > 4.2 && rand() > 0.45) {
+      addPart(gTower, unitBox, neon, w * 0.92, 0.07, 0.07, 0, h * (0.35 + rand() * 0.3), d / 2 + 0.04);
+    }
+
+    /* rooftop detail: AC block, tank, or antenna + beacon */
+    const roofRoll = rand();
+    if (h > 5.2 || roofRoll > 0.78) {
+      const mastH = 0.9 + rand() * 1.1;
+      addPart(gTower, unitCyl, roof, 0.07, mastH, 0.07, 0, topY + mastH / 2, 0);
       const beacon = new THREE.Mesh(beaconGeo, beaconMat);
-      beacon.position.set(x, h - 0.05, z);
-      scene.add(beacon);
-      const mast = new THREE.Mesh(geo('mast' + i, () => new THREE.CylinderGeometry(0.03, 0.03, 1.1, 5)), roofMat);
-      mast.position.set(x, h - 0.55, z);
-      scene.add(mast);
+      beacon.position.set(0, topY + mastH + 0.08, 0);
+      gTower.add(beacon);
+    } else if (roofRoll > 0.42) {
+      addPart(gTower, unitCyl, roof, Math.min(topW, 1.1), 0.55, Math.min(topD, 1.1),
+        (rand() - 0.5) * topW * 0.4, topY + 0.26, (rand() - 0.5) * topD * 0.4);
+    } else if (roofRoll > 0.15) {
+      addPart(gTower, unitBox, plinthMat, topW * 0.5, 0.42, topD * 0.5,
+        (rand() - 0.5) * topW * 0.35, topY + 0.2, (rand() - 0.5) * topD * 0.35);
     }
+    towers.push({ x, z, w, d, h: topY - 0.3 });
   }
 
   /* ---- distant ridge: flattened 4-sided cones behind the skyline ---- */
@@ -842,7 +980,7 @@ let envTime = 0;
 function updateEnvironment(dt) {
   envTime += dt;
   const t = envTime;
-  if (envAnim.stripMat) envAnim.stripMat.emissiveIntensity = 1.05 + Math.sin(t * 1.7) * 0.3;
+  if (envAnim.neonMats) envAnim.neonMats.forEach((m, i) => { m.emissiveIntensity = 0.92 + Math.sin(t * 1.7 + i * 1.3) * 0.2; });
   if (envAnim.crystalMat) envAnim.crystalMat.emissiveIntensity = 1.1 + Math.sin(t * 2.1) * 0.28;
   if (envAnim.beaconMat) envAnim.beaconMat.opacity = (Math.sin(t * 2.6) > 0.25) ? 0.95 : 0.12;
   if (envAnim.beamMat) envAnim.beamMat.opacity = 0.085 + Math.sin(t * 1.3) * 0.035;
@@ -1763,7 +1901,7 @@ function towerMaterials(type) {
       roughness: 0.45, metalness: 0.35
     }),
     armor: stdMat('tw-armor-' + type, {
-      color: pal.armor, emissive: def.color, emissiveIntensity: 0.34,
+      color: pal.armor, emissive: def.color, emissiveIntensity: 0.45,
       roughness: 0.38, metalness: 0.45
     }),
     /* Phase 12: two-tone ice — pale + deep teal shards side by side so the
