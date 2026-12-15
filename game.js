@@ -63,9 +63,9 @@ const TOWER_TYPES = {
     desc: 'slows everything in range'
   },
   purifier: {
-    name: 'PURIFIER', cost: 100, range: 4.6, damage: 0, rate: 3.0,
+    name: 'PURIFIER', cost: 100, range: 4.6, damage: 0, rate: 2.0,
     color: 0x8dff9e, splash: 0, slow: 0, hotkey: '4', support: true,
-    desc: 'no damage · cleanses injections'
+    desc: 'no damage · +40% resist aura · cleanses'
   }
 };
 
@@ -77,7 +77,12 @@ const LEVEL_RATE = [1, 1.1, 1.2];
 const LEVEL_SCALE = [1, 1.15, 1.3];
 const FROST_SLOW = [0.5, 0.6, 0.7];
 const FROST_SLOW_DUR = [1.4, 1.8, 2.2];
-const PURIFIER_IMMUNITY = [4, 5, 6];
+const PURIFIER_IMMUNITY = [6, 7, 8];
+/* Preventative aura: towers inside a healthy Purifier's range (itself included)
+   resist injections far better. Base 15% -> 55% in aura; a Verification patch
+   still stacks to the 90% cap, so patches keep their value. Aura dies while the
+   Purifier itself is compromised, so protecting/patching it still matters. */
+const PURIFIER_AURA_RESIST = 0.40;
 const UPGRADE_COST_MUL = [0, 0.8, 1.3]; /* level 1→2, 2→3 (index = current level) */
 
 function round5(n) { return Math.round(n / 5) * 5; }
@@ -949,7 +954,22 @@ function recomputeTower(tower) {
 }
 
 function resistLabel(tower) {
-  return tower.immune ? 'IMMUNE' : Math.round(tower.resist * 100) + '%';
+  return tower.immune ? 'IMMUNE' : Math.round(effectiveResist(tower) * 100) + '%';
+}
+
+/* resist including any healthy Purifier aura covering this tower */
+function effectiveResist(tower) {
+  if (tower.immune) return 1;
+  for (let i = 0; i < towers.length; i++) {
+    const p = towers[i];
+    if (p.type !== 'purifier' || p.compromised) continue;
+    const dx = tower.mesh.position.x - p.mesh.position.x;
+    const dz = tower.mesh.position.z - p.mesh.position.z;
+    if (dx * dx + dz * dz <= p.range * p.range) {
+      return Math.min(RESIST_CAP, tower.resist + PURIFIER_AURA_RESIST);
+    }
+  }
+  return tower.resist;
 }
 
 function cleanseTower(tower, restoreTargeting) {
@@ -1036,7 +1056,7 @@ function resolveInjection(tower, messages) {
   if (!tower || towers.indexOf(tower) < 0) return;
   const message = messages[(Math.random() * messages.length) | 0];
   const shielded = state.elapsed < (tower.immuneUntil || 0);
-  const resisted = tower.immune || shielded || Math.random() < tower.resist;
+  const resisted = tower.immune || shielded || Math.random() < effectiveResist(tower);
   if (resisted) {
     showTowerBubble(tower, shielded ? '\u26a1 PURIFIED' : '\ud83d\udee1 BLOCKED', 'block', 1.8);
     spawnPulse(tower.mesh.position, 1.7, 0x8dff9e);
@@ -2031,6 +2051,15 @@ function buildGhost(type) {
   ring.rotation.x = -Math.PI / 2;
   ring.position.y = 0.13;
   group.add(ring);
+  /* faint disc filling the full range so the covered area reads at a glance;
+     outer edge is exactly def.range, same as the ring */
+  const fill = new THREE.Mesh(
+    new THREE.CircleGeometry(def.range, 64),
+    new THREE.MeshBasicMaterial({ color: def.color, transparent: true, opacity: 0.07, side: THREE.DoubleSide, depthWrite: false })
+  );
+  fill.rotation.x = -Math.PI / 2;
+  fill.position.y = 0.12;
+  group.add(fill);
 
   group.visible = false;
   scene.add(group);
@@ -2039,10 +2068,21 @@ function buildGhost(type) {
 
 Object.keys(TOWER_TYPES).forEach(buildGhost);
 
-const rangeRing = new THREE.Mesh(
+/* unit ring + unit disc, scaled by tower.range: outer edge = exact range */
+const rangeRing = new THREE.Group();
+const rangeRingOutline = new THREE.Mesh(
   new THREE.RingGeometry(0.93, 1, 64),
   new THREE.MeshBasicMaterial({ color: 0x4fe6ff, transparent: true, opacity: 0.5, side: THREE.DoubleSide, depthWrite: false })
 );
+rangeRing.add(rangeRingOutline);
+const rangeRingFill = new THREE.Mesh(
+  new THREE.CircleGeometry(1, 64),
+  new THREE.MeshBasicMaterial({ color: 0x4fe6ff, transparent: true, opacity: 0.07, side: THREE.DoubleSide, depthWrite: false })
+);
+rangeRingFill.position.z = -0.01;
+rangeRing.add(rangeRingFill);
+/* group carries the rotation so scale.set(range, range, 1) scales the disc
+   in its own plane before it is laid flat — outer edge stays exactly range */
 rangeRing.rotation.x = -Math.PI / 2;
 rangeRing.position.y = 0.14;
 rangeRing.visible = false;
@@ -2123,6 +2163,7 @@ function updatePanel() {
     rows.push(`<div>DAMAGE <b>\u2014</b></div>`);
     rows.push(`<div>PULSE <b>${t.fireInterval.toFixed(1)}s</b></div>`);
     rows.push(`<div>IMMUNITY <b>${t.immuneDuration}s</b></div>`);
+    rows.push(`<div>AURA <b>+${Math.round(PURIFIER_AURA_RESIST * 100)}% RESIST</b></div>`);
   } else {
     rows.push(`<div>DAMAGE <b>${d.damage ? t.damage.toFixed(d.splash ? 1 : 0) : '\u2014'}</b></div>`);
     rows.push(`<div>FIRE RATE <b>${(1 / t.fireInterval).toFixed(2)}/s</b></div>`);
