@@ -16,6 +16,7 @@
       <div class="brand">
         <div class="brand-title">GRIDFALL</div>
         <div class="brand-sub">DATA CORE DEFENSE</div>
+        <div class="brand-map" id="mapLabel">MAP 1 &mdash; SERPENTINE</div>
       </div>
 
       <div id="stats">
@@ -30,7 +31,7 @@
         </div>
         <div class="stat">
           <span class="stat-label">WAVE</span>
-          <span id="waveText" class="stat-value">0/8</span>
+          <span id="waveText" class="stat-value">0/12</span>
         </div>
         <div class="stat">
           <span class="stat-label">HOSTILES</span>
@@ -150,7 +151,7 @@
         <div class="eyebrow">NEON DEFENSE PROTOCOL</div>
         <h1>GRIDFALL</h1>
         <p class="lede">
-          <b>GOAL:</b> stop the swarm from reaching your CORE and survive all 8 waves.
+          <b>GOAL:</b> stop the swarm from reaching your CORE and survive all 12 waves.
         </p>
         <div class="howto">
           <div><b>1 2 3 4</b> pick Sentry / Cannon / Frost / Purifier</div>
@@ -162,8 +163,15 @@
         <p class="tutorial-warning">
           <b>TWIST:</b> Spammers inject fake orders that turn your towers off &mdash;
           patch towers to resist, or build a Purifier (4) to cleanse them.
-          The OVERLORD boss arrives in wave 8.
+          The OVERLORD boss arrives in wave 8 and returns stronger in wave 12.
         </p>
+        <div class="map-select" id="mapSelect">
+          <div class="map-select-label">SELECT MAP</div>
+          <div class="map-buttons">
+            <button class="map-btn" data-map="1">MAP 1 &mdash; SERPENTINE</button>
+            <button class="map-btn" data-map="2">MAP 2 &mdash; SWITCHBACK</button>
+          </div>
+        </div>
         <button id="playBtn" class="btn btn-big">PLAY</button>
       </div>
     </section>

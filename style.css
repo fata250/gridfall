@@ -75,6 +75,14 @@ html, body {
   letter-spacing: 0.32em;
   color: var(--cyan-dim);
 }
+/* phase 5: active map readout under the brand */
+.brand-map {
+  margin-top: 4px;
+  font-size: 8.5px;
+  letter-spacing: 0.22em;
+  color: var(--amber);
+  opacity: 0.85;
+}
 
 #stats {
   display: flex;
@@ -669,6 +677,35 @@ html, body {
   color: #ffc9d1;
   border: 1px solid rgba(255, 74, 99, 0.4);
   background: rgba(255, 74, 99, 0.07);
+}
+
+/* phase 5: map select on the start screen */
+.map-select { margin: 24px auto 0; max-width: 470px; }
+.map-select-label {
+  font-size: 9px;
+  letter-spacing: 0.34em;
+  color: var(--cyan-dim);
+  margin-bottom: 10px;
+}
+.map-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.map-btn {
+  font: inherit;
+  font-size: 10px;
+  letter-spacing: 0.16em;
+  padding: 11px 10px;
+  cursor: pointer;
+  color: var(--text-dim);
+  background: rgba(16, 28, 42, 0.85);
+  border: 1px solid var(--line-strong);
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+.map-btn:hover { border-color: var(--cyan); color: #eafaff; }
+.map-btn.selected {
+  color: #eafaff;
+  border-color: var(--cyan);
+  background: linear-gradient(180deg, rgba(79, 230, 255, 0.24), rgba(79, 230, 255, 0.06));
+  box-shadow: 0 0 16px rgba(79, 230, 255, 0.22), inset 0 0 12px rgba(79, 230, 255, 0.12);
+  text-shadow: 0 0 10px rgba(79, 230, 255, 0.6);
 }
 
 .end-stats {

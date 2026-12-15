@@ -10,11 +10,41 @@ import * as THREE from './vendor/three.module.min.js';
 const CELL = 2;
 const COLS = 16;
 const ROWS = 10;
-const MAX_WAVES = 8;
+const MAX_WAVES = 12;
 
 const START_CREDITS = 260;
 const CORE_MAX_HP = 100;
-const CORE_CELL = [15, 7];
+
+/* ---- maps (phase 5) ----
+   Map 1 SERPENTINE is the original 62-unit serpentine.
+   Map 2 SWITCHBACK is a double-bend 68-unit layout ending at core [3,6].
+   Everything (path, pathCells, tiles, core position) derives from the chosen map. */
+const MAPS = {
+  1: {
+    id: 1, name: 'SERPENTINE', core: [15, 7],
+    waypoints: [[-1, 2], [4, 2], [4, 7], [9, 7], [9, 2], [13, 2], [13, 7], [15, 7]]
+  },
+  2: {
+    id: 2, name: 'SWITCHBACK', core: [3, 6],
+    waypoints: [[-1, 4], [6, 4], [6, 1], [12, 1], [12, 8], [3, 8], [3, 6]]
+  }
+};
+
+/* ?map=2 URL param wins for testing/screenshots; otherwise localStorage; default Map 1 */
+function resolveMapId() {
+  try {
+    const q = new URLSearchParams(window.location.search).get('map');
+    if (q === '2') return 2;
+    if (q === '1') return 1;
+  } catch (e) { /* ignore */ }
+  try {
+    if (window.localStorage.getItem('gridfall-map') === '2') return 2;
+  } catch (e) { /* ignore */ }
+  return 1;
+}
+const MAP_ID = resolveMapId();
+const MAP = MAPS[MAP_ID];
+const CORE_CELL = MAP.core;
 
 const TOWER_TYPES = {
   sentry: {
@@ -63,7 +93,7 @@ const ENEMY_TYPES = {
   tank:     { name: 'TANK',     hp: 345, speed: 1.35, reward: 16, coreDamage: 22, color: 0xff5b4a, barColor: '#ff5b4a' },
   spammer:  { name: 'SPAMMER',  hp: 120, speed: 2.2,  reward: 10, coreDamage: 12, color: 0x8bff6a, barColor: '#8bff6a' },
   overlord: {
-    /* Phase 4 kill math: 62-unit serpentine path at speed 0.9 gives ~69s
+    /* Phase 4 kill math (Map 1, 62 units): 62-unit serpentine path at speed 0.9 gives ~69s
        exposure (~92s under continuous Lv1 Frost half-slow). A strong ~1.3k
        credit build (4x Lv2 Verif Sentries + 2x Lv2 Verif Cannons + Frost +
        Purifier) has ~230 raw DPS while in range; towers cover ~8.5 path units
@@ -127,10 +157,14 @@ const COMPROMISE_LABEL = {
   flip: 'LOYALTY FLIP'
 };
 
+/* Phase 5: 12-wave campaign. Wave 3 gets the first Spammer (early injection hook);
+   wave 5 unchanged. Wave 12 finale OVERLORD has an explicit 1900 effective HP override
+   (boss.hp) because the wave-scaling formula is softened after wave 8. */
 const WAVE_TABLE = [
   { interval: 0.9,  groups: [['runner', 8]] },
   { interval: 0.82, groups: [['runner', 9], ['sprinter', 5]] },
-  { interval: 0.75, groups: [['runner', 7], ['sprinter', 8]] },
+  /* phase 5: first Spammer moved from wave 5 to wave 3 (runner 7, sprinter 7, spammer 1) */
+  { interval: 0.75, groups: [['runner', 7], ['sprinter', 7], ['spammer', 1]] },
   /* wave 4 (first tanks) intentionally left as the cliff it already is */
   { interval: 0.8,  groups: [['runner', 6], ['sprinter', 4], ['tank', 2]] },
   { interval: 0.68, groups: [['sprinter', 10], ['spammer', 2]] },
@@ -140,14 +174,28 @@ const WAVE_TABLE = [
     interval: 0.55,
     groups: [['runner', 8], ['sprinter', 8], ['spammer', 3], ['tank', 3]],
     boss: { kind: 'overlord', at: 3.5 }
+  },
+  /* ---- phase 5: waves 9-12 ---- */
+  { interval: 0.52, groups: [['runner', 12], ['sprinter', 10], ['spammer', 3], ['tank', 3]] },
+  { interval: 0.50, groups: [['sprinter', 14], ['runner', 8], ['spammer', 4], ['tank', 4]] },
+  { interval: 0.46, groups: [['runner', 14], ['sprinter', 12], ['spammer', 5], ['tank', 5]] },
+  {
+    interval: 0.50,
+    groups: [['runner', 10], ['sprinter', 10], ['spammer', 4], ['tank', 4]],
+    /* finale OVERLORD: explicit 1900 effective HP (no wave-scaling applied when hp is set) */
+    boss: { kind: 'overlord', at: 6, hp: 1900 }
   }
 ];
 
+/* HP multiplier guardrail (phase 5): +20%/wave through wave 8, then +10%/wave.
+   Waves 1-8 unchanged (wave 8 = x2.4, overlord 625 x 2.4 = 1500); wave 12 = x2.8. */
+function hpMulForWave(w) {
+  return w <= 8 ? 1 + 0.2 * Math.max(0, w - 1) : 2.4 + 0.1 * (w - 8);
+}
+
 /* ============================ 2. PATH ============================ */
 
-const WAYPOINT_CELLS = [
-  [-1, 2], [4, 2], [4, 7], [9, 7], [9, 2], [13, 2], [13, 7], CORE_CELL
-];
+const WAYPOINT_CELLS = MAP.waypoints;
 
 function cellToWorld(col, row, out = new THREE.Vector3()) {
   return out.set((col - (COLS - 1) / 2) * CELL, 0, (row - (ROWS - 1) / 2) * CELL);
@@ -623,8 +671,27 @@ const el = {
   endText: document.getElementById('endText'),
   endStats: document.getElementById('endStats'),
   playBtn: document.getElementById('playBtn'),
-  restartBtn: document.getElementById('restartBtn')
+  restartBtn: document.getElementById('restartBtn'),
+  mapLabel: document.getElementById('mapLabel')
 };
+
+/* phase 5: HUD map label + start-screen map selector (reload after change keeps it simple/robust) */
+if (el.mapLabel) el.mapLabel.textContent = 'MAP ' + MAP.id + ' \u2014 ' + MAP.name;
+Array.from(document.querySelectorAll('.map-btn')).forEach((btn) => {
+  btn.classList.toggle('selected', Number(btn.dataset.map) === MAP_ID);
+  btn.addEventListener('click', () => {
+    const id = Number(btn.dataset.map);
+    if (id === MAP_ID) return;
+    try { window.localStorage.setItem('gridfall-map', String(id)); } catch (e) { /* ignore */ }
+    /* drop any ?map= param so the stored choice wins on reload */
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.delete('map');
+      window.history.replaceState(null, '', url.pathname + url.search + url.hash);
+    } catch (e) { /* ignore */ }
+    window.location.reload();
+  });
+});
 
 const hudEl = document.getElementById('hud');
 
@@ -1632,13 +1699,14 @@ function createEnemyVisual(kind) {
   return { group, barY, bubble, bubbleMat };
 }
 
-function spawnEnemy(kind) {
+/* hpOverride (phase 5): used by the wave-12 finale OVERLORD for its explicit 1900 HP */
+function spawnEnemy(kind, hpOverride) {
   const def = ENEMY_TYPES[kind];
   const vis = createEnemyVisual(kind);
-  const hpMul = 1 + 0.2 * Math.max(0, wave.index - 1);
+  const hpMul = hpMulForWave(wave.index);
   const spMul = 1 + 0.035 * Math.max(0, wave.index - 1);
 
-  const maxHp = Math.round(def.hp * hpMul);
+  const maxHp = (hpOverride != null) ? Math.round(hpOverride) : Math.round(def.hp * hpMul);
   /* the boss ignores the per-wave speed ramp so it stays deliberately slow */
   const speedMul = def.boss ? 1 : spMul;
   const pos = new THREE.Vector3();
@@ -1884,12 +1952,19 @@ function startWave() {
   syncUI();
 }
 
-function spawnBoss(kind) {
-  const e = spawnEnemy(kind);
+function spawnBoss(kind, hpOverride) {
+  const e = spawnEnemy(kind, hpOverride);
   bossEnemy = e;
   el.bossBar.classList.remove('hidden');
-  showBanner('\u26a0 OVERLORD INBOUND', 'ROOT ACCESS DETECTED \u2014 EMP OR PATCH NOW', true);
-  addLog('\u26a0 OVERLORD INBOUND \u2014 it rewrites up to 2 towers per cast', 'bad');
+  /* phase 5: wave-12 finale gets its own banner (wave 8 stays OVERLORD INBOUND) */
+  const finale = wave.index >= MAX_WAVES;
+  if (finale) {
+    showBanner('\u26a0 OVERLORD RETURNS', 'FINAL OVERLORD \u2014 EMP OR PATCH NOW', true);
+    addLog('\u26a0 OVERLORD RETURNS \u2014 final boss ' + e.maxHp + ' HP, rewrites up to 2 towers per cast', 'bad');
+  } else {
+    showBanner('\u26a0 OVERLORD INBOUND', 'ROOT ACCESS DETECTED \u2014 EMP OR PATCH NOW', true);
+    addLog('\u26a0 OVERLORD INBOUND \u2014 it rewrites up to 2 towers per cast', 'bad');
+  }
   spawnPulse(e.mesh.position, 6, 0xff2d7a);
   spawnParticles(e.mesh.position, 16, fxMats.red, 1.8, 0.7);
   Audio.bossSpawn();
@@ -1901,7 +1976,8 @@ function updateWave(dt) {
   wave.elapsed += dt;
   if (wave.bossPending && wave.elapsed >= wave.bossAt) {
     wave.bossPending = false;
-    spawnBoss(WAVE_TABLE[wave.index - 1].boss.kind);
+    const bossData = WAVE_TABLE[wave.index - 1].boss;
+    spawnBoss(bossData.kind, bossData.hp);
   }
   while (wave.queue.length && wave.queue[0].at <= wave.elapsed) {
     spawnEnemy(wave.queue.shift().kind);
@@ -2240,7 +2316,7 @@ function updateWavePreview() {
   let danger = false;
   if (wave.active) {
     const data = WAVE_TABLE[wave.index - 1];
-    label = 'WAVE ' + wave.index + '/8 \u2014 ' + waveComposition(data);
+    label = 'WAVE ' + wave.index + '/' + MAX_WAVES + ' \u2014 ' + waveComposition(data);
     danger = !!data.boss;
   } else if (wave.index >= MAX_WAVES) {
     if (state.won) label = 'ALL WAVES CLEARED';
@@ -2534,7 +2610,7 @@ function winGame() {
   el.endEyebrow.textContent = 'TRANSMISSION COMPLETE';
   el.endTitle.textContent = 'GRID SECURED';
   el.endTitle.classList.remove('lose');
-  el.endText.textContent = 'All eight intrusion waves have been scrubbed. The data core survived with ' +
+  el.endText.textContent = 'All twelve intrusion waves have been scrubbed. The data core survived with ' +
     Math.ceil(state.coreHp) + '% integrity.';
   fillEndStats();
   el.endScreen.classList.remove('hidden');
