@@ -84,7 +84,7 @@ const TOWER_TYPES = {
   purifier: {
     name: 'PURIFIER', cost: 100, range: 4.6, damage: 0, rate: 2.0,
     color: 0x8dff9e, splash: 0, slow: 0, hotkey: '4', support: true,
-    desc: 'no damage · +40% resist aura · cleanses'
+    desc: 'no damage · +50% resist aura · cleanses'
   }
 };
 
@@ -96,12 +96,12 @@ const LEVEL_RATE = [1, 1.1, 1.2];
 const LEVEL_SCALE = [1, 1.15, 1.3];
 const FROST_SLOW = [0.5, 0.6, 0.7];
 const FROST_SLOW_DUR = [1.4, 1.8, 2.2];
-const PURIFIER_IMMUNITY = [6, 7, 8];
+const PURIFIER_IMMUNITY = [9, 11, 13];
 /* Preventative aura: towers inside a healthy Purifier's range (itself included)
-   resist injections far better. Base 15% -> 55% in aura; a Verification patch
+   resist injections far better. Base 15% -> 65% in aura; a Verification patch
    still stacks to the 90% cap, so patches keep their value. Aura dies while the
    Purifier itself is compromised, so protecting/patching it still matters. */
-const PURIFIER_AURA_RESIST = 0.40;
+const PURIFIER_AURA_RESIST = 0.50;
 const UPGRADE_COST_MUL = [0, 0.8, 1.3]; /* level 1→2, 2→3 (index = current level) */
 
 function round5(n) { return Math.round(n / 5) * 5; }
@@ -130,7 +130,7 @@ const ENEMY_TYPES = {
        a weak build still leaks it for 40. Speed/core damage unchanged. */
     name: 'OVERLORD', hp: 375, speed: 0.9, reward: 150, coreDamage: 40,
     color: 0x6a2a8f, barColor: '#c07bff', boss: true,
-    injectEvery: 3.5, injectRadius: 9, injectMax: 2, slowFactor: 0.5
+    injectEvery: 5.0, injectRadius: 7.5, injectMax: 2, slowFactor: 0.5
   }
 };
 
@@ -228,7 +228,7 @@ const LEVELS = {
       { interval: 0.72, groups: [['runner', 10], ['sprinter', 8], ['tank', 2], ['spammer', 2]] },
       {
         interval: 0.58,
-        groups: [['runner', 10], ['sprinter', 10], ['spammer', 3], ['tank', 3]],
+        groups: [['runner', 8], ['sprinter', 8], ['spammer', 2], ['tank', 2]],
         boss: { kind: 'overlord', at: 3.0, hp: 1200 }
       }
     ]
@@ -242,7 +242,7 @@ const LEVELS = {
       { interval: 0.66, groups: [['runner', 12], ['sprinter', 10], ['tank', 2], ['spammer', 2]] },
       {
         interval: 0.54,
-        groups: [['runner', 12], ['sprinter', 10], ['spammer', 3], ['tank', 3]],
+        groups: [['runner', 10], ['sprinter', 8], ['spammer', 2], ['tank', 2]],
         boss: { kind: 'overlord', at: 3.0, hp: 1400 }
       }
     ]
@@ -1636,12 +1636,25 @@ function applyLevelVisual(tower) {
     tower.glowMat.emissive.setHex(tower.def.color);
   }
   for (let i = 0; i < tower.pips.length; i++) tower.pips[i].visible = i < lvl;
+  /* extra model parts unlocked at level 2 (index 0) and level 3 (index 1) */
+  const parts = tower.levelParts || [];
+  for (let i = 0; i < parts.length; i++) {
+    const list = parts[i];
+    const show = lvl >= i + 2;
+    for (let j = 0; j < list.length; j++) list[j].visible = show;
+  }
 }
 
 function towerMaterials(type) {
   const def = TOWER_TYPES[type];
   return {
-    dark: stdMat('tw-dark-' + type, { color: 0x1a2634, roughness: 0.55, metalness: 0.65 }),
+    dark: stdMat('tw-dark-' + type, { color: 0x2c415a, roughness: 0.5, metalness: 0.6 }),
+    armor: stdMat('tw-armor-' + type, { color: 0x2c4158, roughness: 0.48, metalness: 0.72 }),
+    ice: stdMat('tw-ice-shard', {
+      color: 0xc9f4ff, emissive: 0x4f9fc4, emissiveIntensity: 0.45,
+      roughness: 0.16, metalness: 0.15, transparent: true, opacity: 0.78, flatShading: true
+    }),
+    violet: stdMat('tw-purifier-violet', { color: 0x5b3a8c, roughness: 0.5, metalness: 0.6 }),
     glow: new THREE.MeshStandardMaterial({
       color: def.color, emissive: def.color, emissiveIntensity: 1.9,
       roughness: 0.3, metalness: 0.2
@@ -1649,103 +1662,229 @@ function towerMaterials(type) {
   };
 }
 
+/* Phase 10 tower models: distinct silhouettes, one shared glowMat per tower
+   (so compromise recolor still turns every accent part red), level-gated
+   extra parts returned as levelParts[i] = meshes visible from level i+2. */
 function createTowerVisual(type) {
-  const { dark, glow } = towerMaterials(type);
+  const { dark, armor, ice, violet, glow } = towerMaterials(type);
   const group = new THREE.Group();
   const head = new THREE.Group();
+  const levelParts = [[], []];
   let muzzle = null;
 
+  const add = (parent, geometry, material, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0) => {
+    const m = new THREE.Mesh(geometry, material);
+    m.position.set(x, y, z);
+    m.rotation.set(rx, ry, rz);
+    parent.add(m);
+    return m;
+  };
+  const addLevel = (lv, parent, geometry, material, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0) => {
+    const m = add(parent, geometry, material, x, y, z, rx, ry, rz);
+    m.visible = false;
+    levelParts[lv - 2].push(m);
+    return m;
+  };
+
   if (type === 'sentry') {
-    const base = new THREE.Mesh(new THREE.CylinderGeometry(0.66, 0.78, 0.26, 6), dark);
-    base.position.y = 0.13;
-    group.add(base);
-
-    const column = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.32, 0.55, 6), dark);
-    column.position.y = 0.5;
-    group.add(column);
-
-    head.position.y = 0.92;
-    const body = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.36, 0.86), dark);
-    head.add(body);
-    const eye = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.18, 0.16), glow);
-    eye.position.set(0, 0.02, 0.42);
-    head.add(eye);
-    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.08, 0.7, 6), glow);
-    barrel.rotation.x = Math.PI / 2;
-    barrel.position.set(0, 0, 0.6);
-    head.add(barrel);
-    muzzle = new THREE.Object3D();
-    muzzle.position.set(0, 0, 0.98);
-    head.add(muzzle);
-  } else if (type === 'cannon') {
-    const base = new THREE.Mesh(new THREE.BoxGeometry(1.25, 0.3, 1.25), dark);
-    base.position.y = 0.15;
-    group.add(base);
-
-    head.position.y = 0.55;
-    const turret = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.6, 0.92), dark);
-    turret.position.y = 0.3;
-    head.add(turret);
-
-    const ring = new THREE.Mesh(new THREE.BoxGeometry(0.96, 0.08, 0.96), glow);
-    ring.position.y = 0.6;
-    head.add(ring);
-
-    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.26, 1.1, 8), dark);
-    barrel.rotation.x = Math.PI / 2;
-    barrel.position.set(0, 0.32, 0.68);
-    head.add(barrel);
-
-    const tip = new THREE.Mesh(new THREE.CylinderGeometry(0.27, 0.27, 0.14, 8), glow);
-    tip.rotation.x = Math.PI / 2;
-    tip.position.set(0, 0.32, 1.2);
-    head.add(tip);
-
-    muzzle = new THREE.Object3D();
-    muzzle.position.set(0, 0.32, 1.35);
-    head.add(muzzle);
-  } else if (type === 'purifier') {
-    const base = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 0.74, 0.24, 8), dark);
-    base.position.y = 0.12;
-    group.add(base);
-
-    const pad = new THREE.Mesh(new THREE.TorusGeometry(0.7, 0.055, 5, 20), glow);
-    pad.rotation.x = -Math.PI / 2;
-    pad.position.y = 0.3;
-    group.add(pad);
-
-    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.22, 0.7, 6), dark);
-    stem.position.y = 0.6;
-    group.add(stem);
+    /* sleek fast turret: tapered angular hull, twin barrels, sensor slit */
+    add(group, geo('p10-s-base', () => new THREE.CylinderGeometry(0.5, 0.72, 0.24, 6)), dark, 0, 0.12, 0);
+    add(group, geo('p10-s-cap', () => new THREE.CylinderGeometry(0.36, 0.5, 0.1, 6)), armor, 0, 0.29, 0);
+    add(group, geo('p10-s-col', () => new THREE.CylinderGeometry(0.15, 0.25, 0.62, 6)), dark, 0, 0.65, 0);
+    add(group, geo('p10-s-collar', () => new THREE.CylinderGeometry(0.23, 0.23, 0.09, 6)), armor, 0, 0.94, 0);
+    /* rear thruster glow on the base */
+    add(group, geo('p10-s-thrust', () => new THREE.BoxGeometry(0.26, 0.08, 0.06)), glow, 0, 0.16, -0.68);
 
     head.position.y = 1.05;
-    const dish = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.08, 5, 16), glow);
-    dish.rotation.x = Math.PI / 2;
-    head.add(dish);
-    const orb = new THREE.Mesh(new THREE.IcosahedronGeometry(0.26, 0), glow);
-    head.add(orb);
+    add(head, geo('p10-s-hull', () => new THREE.BoxGeometry(0.5, 0.24, 0.62)), dark, 0, 0, 0);
+    add(head, geo('p10-s-top', () => new THREE.BoxGeometry(0.38, 0.07, 0.44)), armor, 0, 0.15, -0.04);
+    add(head, geo('p10-s-nose', () => new THREE.BoxGeometry(0.34, 0.19, 0.26)), armor, 0, 0, 0.4);
+    add(head, geo('p10-s-shroud', () => new THREE.BoxGeometry(0.42, 0.13, 0.24)), armor, 0, 0, 0.42);
+    /* twin barrels side by side with glowing tips */
+    for (let s = -1; s <= 1; s += 2) {
+      add(head, geo('p10-s-barrel', () => new THREE.CylinderGeometry(0.042, 0.05, 0.64, 6)), dark, s * 0.115, -0.01, 0.66, Math.PI / 2, 0, 0);
+      add(head, geo('p10-s-tip', () => new THREE.CylinderGeometry(0.054, 0.054, 0.1, 6)), glow, s * 0.115, -0.01, 0.95, Math.PI / 2, 0, 0);
+    }
+    /* glowing sensor slit */
+    add(head, geo('p10-s-eye', () => new THREE.BoxGeometry(0.26, 0.055, 0.06)), glow, 0, 0.06, 0.33);
+    /* small angled fins + antenna */
+    add(head, geo('p10-s-fin', () => new THREE.BoxGeometry(0.05, 0.18, 0.38)), dark, -0.31, 0.04, -0.1, 0, 0, 0.35);
+    add(head, geo('p10-s-fin', () => new THREE.BoxGeometry(0.05, 0.18, 0.38)), dark, 0.31, 0.04, -0.1, 0, 0, -0.35);
+    add(head, geo('p10-s-ant', () => new THREE.CylinderGeometry(0.012, 0.012, 0.34, 4)), dark, -0.17, 0.34, -0.2, 0, 0, 0.22);
+    add(head, geo('p10-s-anttip', () => new THREE.SphereGeometry(0.035, 6, 5)), glow, -0.21, 0.5, -0.2);
+
+    /* L2: extended shroud + outer winglets with glowing edges */
+    addLevel(2, head, geo('p10-s-shroud2', () => new THREE.BoxGeometry(0.45, 0.06, 0.34)), armor, 0, 0.095, 0.5);
+    for (let s = -1; s <= 1; s += 2) {
+      addLevel(2, head, geo('p10-s-wing', () => new THREE.BoxGeometry(0.04, 0.22, 0.42)), dark, s * 0.42, 0.04, -0.12, 0, 0, -s * 0.4);
+      addLevel(2, head, geo('p10-s-wingedge', () => new THREE.BoxGeometry(0.02, 0.07, 0.36)), glow, s * 0.46, 0.07, -0.12, 0, 0, -s * 0.4);
+    }
+    /* L3: vertical stabilizer, cheek pods, twin antenna */
+    addLevel(3, head, geo('p10-s-stab', () => new THREE.BoxGeometry(0.045, 0.3, 0.34)), dark, 0, 0.3, -0.28);
+    addLevel(3, head, geo('p10-s-ant2', () => new THREE.CylinderGeometry(0.012, 0.012, 0.38, 4)), dark, 0.17, 0.36, -0.2, 0, 0, -0.2);
+    addLevel(3, head, geo('p10-s-anttip', () => new THREE.SphereGeometry(0.035, 6, 5)), glow, 0.21, 0.54, -0.2);
+    for (let s = -1; s <= 1; s += 2) {
+      addLevel(3, head, geo('p10-s-cheek', () => new THREE.BoxGeometry(0.05, 0.1, 0.24)), glow, s * 0.275, -0.01, 0.1);
+    }
+
+    muzzle = new THREE.Object3D();
+    muzzle.position.set(0, -0.01, 1.0);
+    head.add(muzzle);
+  } else if (type === 'cannon') {
+    /* heavy armored: wide tracks, sloped plates, one big braked barrel */
+    add(group, geo('p10-c-chassis', () => new THREE.BoxGeometry(1.14, 0.24, 1.24)), dark, 0, 0.13, 0);
+    for (let s = -1; s <= 1; s += 2) {
+      add(group, geo('p10-c-track', () => new THREE.BoxGeometry(0.22, 0.3, 1.3)), dark, s * 0.59, 0.15, 0);
+      add(group, geo('p10-c-fender', () => new THREE.BoxGeometry(0.26, 0.08, 1.18)), armor, s * 0.59, 0.33, 0);
+      add(group, geo('p10-c-hazard', () => new THREE.BoxGeometry(0.03, 0.06, 0.78)), glow, s * 0.705, 0.17, 0);
+    }
+    add(group, geo('p10-c-plow', () => new THREE.BoxGeometry(1.16, 0.18, 0.16)), armor, 0, 0.16, 0.64);
+    add(group, geo('p10-c-deck', () => new THREE.BoxGeometry(0.9, 0.18, 0.86)), dark, 0, 0.34, -0.02);
+
+    head.position.y = 0.52;
+    add(head, geo('p10-c-turret', () => new THREE.BoxGeometry(0.78, 0.34, 0.78)), dark, 0, 0.17, 0);
+    add(head, geo('p10-c-glacis', () => new THREE.BoxGeometry(0.72, 0.14, 0.42)), armor, 0, 0.33, 0.22, -0.38, 0, 0);
+    add(head, geo('p10-c-side', () => new THREE.BoxGeometry(0.1, 0.28, 0.6)), armor, -0.42, 0.22, 0, 0, 0, 0.28);
+    add(head, geo('p10-c-side', () => new THREE.BoxGeometry(0.1, 0.28, 0.6)), armor, 0.42, 0.22, 0, 0, 0, -0.28);
+    add(head, geo('p10-c-bustle', () => new THREE.BoxGeometry(0.58, 0.26, 0.28)), dark, 0, 0.2, -0.45);
+    add(head, geo('p10-c-hatch', () => new THREE.CylinderGeometry(0.2, 0.22, 0.05, 8)), glow, 0, 0.36, -0.06);
+    add(head, geo('p10-c-frontstrip', () => new THREE.BoxGeometry(0.5, 0.05, 0.04)), glow, 0, 0.2, 0.405);
+
+    /* one big barrel with shroud, muzzle brake and glowing bore ring */
+    add(head, geo('p10-c-breech', () => new THREE.BoxGeometry(0.36, 0.32, 0.34)), dark, 0, 0.25, 0.36);
+    add(head, geo('p10-c-barrel', () => new THREE.CylinderGeometry(0.16, 0.19, 1.0, 8)), dark, 0, 0.25, 0.86, Math.PI / 2, 0, 0);
+    add(head, geo('p10-c-shroud', () => new THREE.CylinderGeometry(0.23, 0.23, 0.22, 8)), armor, 0, 0.25, 0.52, Math.PI / 2, 0, 0);
+    add(head, geo('p10-c-brake', () => new THREE.BoxGeometry(0.42, 0.32, 0.26)), dark, 0, 0.25, 1.35);
+    add(head, geo('p10-c-bore', () => new THREE.TorusGeometry(0.15, 0.04, 5, 14)), glow, 0, 0.25, 1.48);
+    /* ammo drum right, side pod left, sensor mast */
+    add(head, geo('p10-c-drum', () => new THREE.CylinderGeometry(0.17, 0.17, 0.4, 8)), dark, 0.5, 0.24, -0.08);
+    add(head, geo('p10-c-drumring', () => new THREE.CylinderGeometry(0.185, 0.185, 0.07, 8)), glow, 0.5, 0.32, -0.08);
+    add(head, geo('p10-c-pod', () => new THREE.BoxGeometry(0.22, 0.26, 0.42)), armor, -0.5, 0.22, -0.12);
+    add(head, geo('p10-c-podstrip', () => new THREE.BoxGeometry(0.04, 0.06, 0.32)), glow, -0.62, 0.22, -0.12);
+    add(head, geo('p10-c-mast', () => new THREE.CylinderGeometry(0.02, 0.02, 0.32, 4)), dark, -0.18, 0.55, -0.2);
+    add(head, geo('p10-c-masttip', () => new THREE.SphereGeometry(0.04, 6, 5)), glow, -0.18, 0.72, -0.2);
+
+    /* L2: heavy side skirts, roof plate, front pod */
+    for (let s = -1; s <= 1; s += 2) {
+      addLevel(2, group, geo('p10-c-skirt', () => new THREE.BoxGeometry(0.08, 0.26, 0.84)), armor, s * 0.72, 0.36, 0.04);
+    }
+    addLevel(2, head, geo('p10-c-roof', () => new THREE.BoxGeometry(0.5, 0.06, 0.42)), armor, 0, 0.38, -0.14);
+    addLevel(2, head, geo('p10-c-pod2', () => new THREE.BoxGeometry(0.2, 0.22, 0.3)), armor, -0.5, 0.22, 0.28);
+    /* L3: rear ammo rack, exhaust stacks, skirt glow strips */
+    addLevel(3, head, geo('p10-c-rack', () => new THREE.BoxGeometry(0.5, 0.18, 0.2)), armor, 0, 0.3, -0.64);
+    for (let s = -1; s <= 1; s += 2) {
+      addLevel(3, head, geo('p10-c-exhaust', () => new THREE.CylinderGeometry(0.05, 0.06, 0.3, 5)), dark, s * 0.32, 0.45, -0.34);
+      addLevel(3, group, geo('p10-c-skirtglow', () => new THREE.BoxGeometry(0.02, 0.06, 0.6)), glow, s * 0.765, 0.4, 0.04);
+    }
+    addLevel(3, head, geo('p10-c-brakefin', () => new THREE.BoxGeometry(0.48, 0.04, 0.1)), glow, 0, 0.25, 1.3);
+
+    muzzle = new THREE.Object3D();
+    muzzle.position.set(0, 0.25, 1.52);
+    head.add(muzzle);
+  } else if (type === 'purifier') {
+    /* EMP support pylon: tall stem, glowing orb, tilted rotating ring, prongs */
+    add(group, geo('p10-p-base', () => new THREE.CylinderGeometry(0.58, 0.72, 0.2, 8)), dark, 0, 0.1, 0);
+    add(group, geo('p10-p-padring', () => new THREE.TorusGeometry(0.68, 0.05, 5, 22)), glow, 0, 0.22, 0, Math.PI / 2, 0, 0);
+    add(group, geo('p10-p-step', () => new THREE.CylinderGeometry(0.4, 0.46, 0.1, 8)), armor, 0, 0.24, 0);
+    add(group, geo('p10-p-collar', () => new THREE.CylinderGeometry(0.28, 0.36, 0.1, 6)), violet, 0, 0.33, 0);
+    add(group, geo('p10-p-stem', () => new THREE.CylinderGeometry(0.14, 0.24, 0.62, 6)), dark, 0, 0.66, 0);
+    add(group, geo('p10-p-strip', () => new THREE.BoxGeometry(0.05, 0.4, 0.05)), glow, 0, 0.66, 0.19);
+    /* two base prongs (level 2 adds two more) */
+    for (let s = -1; s <= 1; s += 2) {
+      add(group, geo('p10-p-strut', () => new THREE.BoxGeometry(0.07, 0.34, 0.07)), dark, s * 0.31, 0.5, 0, 0, 0, -s * 0.28);
+      add(group, geo('p10-p-prong', () => new THREE.CylinderGeometry(0.024, 0.04, 0.96, 5)), dark, s * 0.44, 0.8, 0, 0, 0, -s * 0.06);
+      add(group, geo('p10-p-prongtip', () => new THREE.OctahedronGeometry(0.07, 0)), glow, s * 0.41, 1.32, 0);
+    }
+
+    head.position.y = 1.05;
+    add(head, geo('p10-p-orb', () => new THREE.IcosahedronGeometry(0.24, 0)), glow, 0, 0, 0);
+    /* tilted ring with orbit nodes: precesses as the head spins */
+    const ringG = new THREE.Group();
+    ringG.rotation.x = 1.15;
+    add(ringG, geo('p10-p-ring', () => new THREE.TorusGeometry(0.44, 0.055, 6, 20)), glow);
+    for (let i = 0; i < 3; i++) {
+      const a = i * Math.PI * 2 / 3;
+      add(ringG, geo('p10-p-node', () => new THREE.OctahedronGeometry(0.055, 0)), glow, Math.sin(a) * 0.44, Math.cos(a) * 0.44, 0);
+    }
+    head.add(ringG);
+
+    /* L2: second ring, front/back prongs */
+    const ring2 = new THREE.Group();
+    ring2.rotation.x = -0.85;
+    ring2.visible = false;
+    add(ring2, geo('p10-p-ring2', () => new THREE.TorusGeometry(0.6, 0.035, 5, 22)), glow);
+    for (let i = 0; i < 2; i++) {
+      const a = i * Math.PI + 0.6;
+      add(ring2, geo('p10-p-node', () => new THREE.OctahedronGeometry(0.055, 0)), glow, Math.sin(a) * 0.6, Math.cos(a) * 0.6, 0);
+    }
+    head.add(ring2);
+    levelParts[0].push(ring2);
+    for (let s = -1; s <= 1; s += 2) {
+      addLevel(2, group, geo('p10-p-prong2', () => new THREE.CylinderGeometry(0.024, 0.04, 0.9, 5)), dark, 0, 0.77, s * 0.44, -s * 0.06, 0, 0);
+      addLevel(2, group, geo('p10-p-prongtip', () => new THREE.OctahedronGeometry(0.07, 0)), glow, 0, 1.26, s * 0.41);
+    }
+    /* L3: crown spire, halo ring, outer base prong tips */
+    addLevel(3, head, geo('p10-p-spire', () => new THREE.CylinderGeometry(0.014, 0.03, 0.3, 4)), dark, 0, 0.42, 0);
+    addLevel(3, head, geo('p10-p-spiretip', () => new THREE.OctahedronGeometry(0.065, 0)), glow, 0, 0.6, 0);
+    addLevel(3, group, geo('p10-p-halo', () => new THREE.TorusGeometry(0.3, 0.035, 5, 18)), glow, 0, 0.38, 0, Math.PI / 2, 0, 0);
+    for (let i = 0; i < 4; i++) {
+      const a = i * Math.PI / 2 + Math.PI / 4;
+      addLevel(3, group, geo('p10-p-fin', () => new THREE.BoxGeometry(0.06, 0.18, 0.02)), violet, Math.sin(a) * 0.36, 0.4, Math.cos(a) * 0.36, 0, a, 0);
+    }
 
     muzzle = new THREE.Object3D();
     muzzle.position.set(0, 0, 0);
     head.add(muzzle);
   } else {
-    const base = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.76, 0.22, 8), dark);
-    base.position.y = 0.11;
-    group.add(base);
-
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.62, 0.05, 5, 18), glow);
-    ring.rotation.x = -Math.PI / 2;
-    ring.position.y = 0.4;
-    group.add(ring);
+    /* frost crystal spire: faceted shards around a glowing core */
+    add(group, geo('p10-f-base', () => new THREE.CylinderGeometry(0.58, 0.74, 0.18, 8)), dark, 0, 0.09, 0);
+    add(group, geo('p10-f-step', () => new THREE.CylinderGeometry(0.34, 0.48, 0.12, 8)), armor, 0, 0.2, 0);
+    add(group, geo('p10-f-ring', () => new THREE.TorusGeometry(0.64, 0.06, 5, 24)), glow, 0, 0.22, 0, Math.PI / 2, 0, 0);
+    /* small base crystal nubs around the frost ring */
+    for (let i = 0; i < 5; i++) {
+      const a = i * Math.PI * 2 / 5;
+      add(group, geo('p10-f-nub', () => new THREE.ConeGeometry(0.11, 0.42, 5)), ice,
+        Math.sin(a) * 0.46, 0.4, Math.cos(a) * 0.46, Math.cos(a) * 0.3, 0, -Math.sin(a) * 0.3);
+    }
 
     head.position.y = 0.95;
-    const orb = new THREE.Mesh(new THREE.OctahedronGeometry(0.46, 0), glow);
-    head.add(orb);
-    const cage = new THREE.Mesh(new THREE.OctahedronGeometry(0.66, 0), new THREE.MeshStandardMaterial({
-      color: 0x9be9ff, emissive: 0x2f8ea8, emissiveIntensity: 0.5,
-      wireframe: true, transparent: true, opacity: 0.6
-    }));
-    head.add(cage);
+    /* bright core */
+    add(head, geo('p10-f-core', () => new THREE.OctahedronGeometry(0.2, 0)), glow, 0, 0, 0);
+    /* central spire + surrounding faceted shards */
+    add(head, geo('p10-f-main', () => new THREE.ConeGeometry(0.19, 0.9, 5)), ice, 0, 0.2, 0);
+    const shardSpec = [
+      [0.14, 0.72, 0.26, 0.4], [0.13, 0.62, 0.28, 2.0],
+      [0.14, 0.66, 0.27, 3.5], [0.12, 0.52, 0.3, 5.0],
+      [0.13, 0.58, 0.28, 0.9]
+    ];
+    for (let i = 0; i < shardSpec.length; i++) {
+      const sp = shardSpec[i];
+      add(head, geo('p10-f-shard-' + i, () => new THREE.ConeGeometry(sp[0], sp[1], 5)), ice,
+        Math.sin(sp[3]) * sp[2], 0.1, Math.cos(sp[3]) * sp[2], Math.cos(sp[3]) * 0.3, 0, -Math.sin(sp[3]) * 0.3);
+    }
+    /* orbiting shard ring (spins with the slowly rotating head) */
+    add(head, geo('p10-f-orbit', () => new THREE.TorusGeometry(0.5, 0.022, 4, 20)), glow, 0, 0.08, 0, Math.PI / 2, 0, 0);
+    for (let i = 0; i < 3; i++) {
+      const a = i * Math.PI * 2 / 3;
+      add(head, geo('p10-f-orbitnode', () => new THREE.OctahedronGeometry(0.06, 0)), glow,
+        Math.sin(a) * 0.5, 0.08, Math.cos(a) * 0.5);
+    }
+
+    /* L2: extra outer shards + lower glow ring */
+    for (let i = 0; i < 4; i++) {
+      const a = i * Math.PI / 2 + 0.55;
+      addLevel(2, head, geo('p10-f-shard2', () => new THREE.ConeGeometry(0.11, 0.52, 5)), ice,
+        Math.sin(a) * 0.4, -0.02, Math.cos(a) * 0.4, Math.cos(a) * 0.42, 0, -Math.sin(a) * 0.42);
+    }
+    addLevel(2, head, geo('p10-f-ring2', () => new THREE.TorusGeometry(0.42, 0.025, 4, 18)), glow, 0, -0.12, 0, Math.PI / 2, 0, 0);
+    /* L3: crown shards + tall outer spire + bright outer base ring */
+    for (let i = 0; i < 3; i++) {
+      const a = i * Math.PI * 2 / 3 + 0.4;
+      addLevel(3, head, geo('p10-f-crown', () => new THREE.ConeGeometry(0.07, 0.36, 4)), ice,
+        Math.sin(a) * 0.14, 0.56, Math.cos(a) * 0.14, Math.cos(a) * 0.25, 0, -Math.sin(a) * 0.25);
+    }
+    addLevel(3, head, geo('p10-f-tall', () => new THREE.ConeGeometry(0.09, 0.62, 4)), ice, 0.36, 0.22, -0.2, 0.16, 0, -0.3);
+    addLevel(3, group, geo('p10-f-outer-ring', () => new THREE.TorusGeometry(0.72, 0.03, 4, 24)), glow, 0, 0.14, 0, Math.PI / 2, 0, 0);
 
     muzzle = new THREE.Object3D();
     muzzle.position.set(0, 0, 0);
@@ -1757,7 +1896,7 @@ function createTowerVisual(type) {
     if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; }
   });
 
-  return { group, head, muzzle, glowMat: glow };
+  return { group, head, muzzle, glowMat: glow, levelParts };
 }
 
 /* ============================ 10. TOWERS ============================ */
@@ -1817,6 +1956,7 @@ function createTower(type, col, row) {
     head: vis.head,
     muzzle: vis.muzzle,
     glowMat: vis.glowMat,
+    levelParts: vis.levelParts || [],
     ring,
     ringMat,
     pips,
@@ -3348,7 +3488,7 @@ function update(dt) {
 
   /* selection ring pulse */
   if (rangeRing.visible) {
-    rangeRing.material.opacity = 0.35 + Math.sin(state.elapsed * 3) * 0.12;
+    rangeRingOutline.material.opacity = 0.35 + Math.sin(state.elapsed * 3) * 0.12;
   }
 
   /* core integrity visual */
