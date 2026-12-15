@@ -518,15 +518,30 @@ ground.position.y = -0.06;
 ground.receiveShadow = true;
 scene.add(ground);
 
-/* tiles */
-const tileGeo = geo('tile', () => new THREE.BoxGeometry(CELL * 0.9, 0.14, CELL * 0.9));
+/* ---- phase 15: board / path depth ----
+   Was: one flat box per cell. Now: raised plinth + glowing frame, two-layer
+   beveled tiles (base + inset top plate + corner rivets), grid glow lines,
+   buildable-cell markers, and the path as an energy conduit (ribbon, edge
+   rails, animated chevrons) with spawn portal + core pad. All instanced or
+   shared geometry; picking math untouched (raycast plane, not tile meshes). */
+const boardAnim = { chevrons: null, railMat: null, spawnMat: null };
+const tileGeo = geo('tile', () => new THREE.BoxGeometry(CELL * 0.94, 0.24, CELL * 0.94));
+const plateGeo = geo('tilePlate', () => new THREE.BoxGeometry(CELL * 0.8, 0.09, CELL * 0.8));
 const floorMat = stdMat('floor', {
-  color: 0x1b2a3d, roughness: 0.82, metalness: 0.25,
-  emissive: 0x0c1c2e, emissiveIntensity: 0.7
+  color: 0x1d2f45, roughness: 0.78, metalness: 0.32,
+  emissive: 0x0c1e33, emissiveIntensity: 0.75
+});
+const plateMat = stdMat('floorPlate', {
+  color: 0x2a425e, roughness: 0.62, metalness: 0.42,
+  emissive: 0x12314d, emissiveIntensity: 0.65
 });
 const pathMat = stdMat('path', {
-  color: 0x23506e, roughness: 0.6, metalness: 0.35,
-  emissive: 0x227a99, emissiveIntensity: 0.55
+  color: 0x1c4258, roughness: 0.55, metalness: 0.4,
+  emissive: 0x1a6a8a, emissiveIntensity: 0.6
+});
+const pathPlateMat = stdMat('pathPlate', {
+  color: 0x2a6a8c, roughness: 0.45, metalness: 0.45,
+  emissive: 0x2a9ac4, emissiveIntensity: 0.75
 });
 
 (function buildTiles() {
@@ -538,38 +553,214 @@ const pathMat = stdMat('path', {
     }
   }
   const dummy = new THREE.Object3D();
+  const boardW = COLS * CELL, boardD = ROWS * CELL;
 
-  /* subtle per-tile tint variation (checker + deterministic jitter) so the
-     board reads as plated metal instead of one flat slab */
+  /* raised plinth under the whole board + glowing frame edge */
+  const plinth = new THREE.Mesh(
+    geo('plinth', () => new THREE.BoxGeometry(boardW + 1.1, 0.5, boardD + 1.1)),
+    stdMat('plinth', { color: 0x101e30, roughness: 0.7, metalness: 0.45, emissive: 0x08182a, emissiveIntensity: 0.6 })
+  );
+  plinth.position.y = -0.26;
+  plinth.receiveShadow = true;
+  scene.add(plinth);
+  const frameMat = new THREE.MeshBasicMaterial({ color: 0x2ad4f2, transparent: true, opacity: 0.85 });
+  const frameGeoH = geo('frameH', () => new THREE.BoxGeometry(boardW + 1.16, 0.07, 0.09));
+  const frameGeoV = geo('frameV', () => new THREE.BoxGeometry(0.09, 0.07, boardD + 1.16));
+  [[0, -(boardD / 2 + 0.55), frameGeoH], [0, boardD / 2 + 0.55, frameGeoH],
+   [-(boardW / 2 + 0.55), 0, frameGeoV], [boardW / 2 + 0.55, 0, frameGeoV]].forEach(([x, z, g]) => {
+    const bar = new THREE.Mesh(g, frameMat);
+    bar.position.set(x, -0.02, z);
+    scene.add(bar);
+  });
+
+  /* subtle per-tile tint variation (checker + deterministic jitter) */
   let seed = 20240;
   const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
   const tint = new THREE.Color();
 
-  const floorMesh = new THREE.InstancedMesh(tileGeo, floorMat, floorCells.length);
-  floorMesh.receiveShadow = true;
+  function tileLayer(cells, baseMat, topMat, baseY, topY, tintFn) {
+    const base = new THREE.InstancedMesh(tileGeo, baseMat, cells.length);
+    const top = new THREE.InstancedMesh(plateGeo, topMat, cells.length);
+    base.receiveShadow = true;
+    top.receiveShadow = true;
+    cells.forEach(([c, r], i) => {
+      cellToWorld(c, r, dummy.position);
+      dummy.position.y = baseY;
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      base.setMatrixAt(i, dummy.matrix);
+      base.setColorAt(i, tintFn(c, r));
+      dummy.position.y = topY;
+      dummy.updateMatrix();
+      top.setMatrixAt(i, dummy.matrix);
+      top.setColorAt(i, tintFn(c, r));
+    });
+    scene.add(base);
+    scene.add(top);
+  }
+  tileLayer(floorCells, floorMat, plateMat, 0.1, 0.25, (c, r) => {
+    const k = ((c + r) % 2 ? 0.86 : 1.06) * (0.92 + rand() * 0.16);
+    return tint.setRGB(k * 0.95, k, k * 1.1);
+  });
+  tileLayer(pathList, pathMat, pathPlateMat, 0.13, 0.29, () => {
+    const k = 0.9 + rand() * 0.22;
+    return tint.setRGB(k * 0.94, k, k * 1.1);
+  });
+
+  /* grid glow lines between tiles */
+  const lineMat = new THREE.MeshBasicMaterial({
+    color: 0x35c8ee, transparent: true, opacity: 0.28,
+    blending: THREE.AdditiveBlending, depthWrite: false
+  });
+  const lineGeoV = geo('gridLineV', () => new THREE.BoxGeometry(0.045, 0.03, boardD));
+  const lineGeoH = geo('gridLineH', () => new THREE.BoxGeometry(boardW, 0.03, 0.045));
+  const lines = new THREE.InstancedMesh(lineGeoV, lineMat, COLS + 1);
+  for (let c = 0; c <= COLS; c++) {
+    dummy.position.set((c - COLS / 2) * CELL, 0.235, 0);
+    dummy.rotation.set(0, 0, 0); dummy.scale.set(1, 1, 1);
+    dummy.updateMatrix();
+    lines.setMatrixAt(c, dummy.matrix);
+  }
+  scene.add(lines);
+  const linesH = new THREE.InstancedMesh(lineGeoH, lineMat, ROWS + 1);
+  for (let r = 0; r <= ROWS; r++) {
+    dummy.position.set(0, 0.235, (r - ROWS / 2) * CELL);
+    dummy.updateMatrix();
+    linesH.setMatrixAt(r, dummy.matrix);
+  }
+  scene.add(linesH);
+
+  /* corner rivets on floor tiles + centre buildable markers */
+  const rivetGeo = geo('rivet', () => new THREE.CylinderGeometry(0.055, 0.055, 0.05, 8));
+  const rivets = new THREE.InstancedMesh(rivetGeo,
+    stdMat('rivet', { color: 0x7fb8d8, roughness: 0.35, metalness: 0.7, emissive: 0x1a5a7a, emissiveIntensity: 0.7 }),
+    floorCells.length * 4);
+  let ri = 0;
+  floorCells.forEach(([c, r]) => {
+    cellToWorld(c, r, dummy.position);
+    const cx = dummy.position.x, cz = dummy.position.z;
+    [[-0.68, -0.68], [0.68, -0.68], [-0.68, 0.68], [0.68, 0.68]].forEach(([ox, oz]) => {
+      dummy.position.set(cx + ox, 0.31, cz + oz);
+      dummy.rotation.set(0, 0, 0); dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      rivets.setMatrixAt(ri++, dummy.matrix);
+    });
+  });
+  scene.add(rivets);
+
+  const markerGeo = geo('cellMarker', () => new THREE.RingGeometry(0.16, 0.23, 4));
+  const markers = new THREE.InstancedMesh(markerGeo, new THREE.MeshBasicMaterial({
+    color: 0x6fe8ff, transparent: true, opacity: 0.32,
+    blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide
+  }), floorCells.length);
   floorCells.forEach(([c, r], i) => {
     cellToWorld(c, r, dummy.position);
-    dummy.position.y = 0.03;
+    dummy.position.y = 0.305;
+    dummy.rotation.set(-Math.PI / 2, 0, Math.PI / 4);
+    dummy.scale.set(1, 1, 1);
     dummy.updateMatrix();
-    floorMesh.setMatrixAt(i, dummy.matrix);
-    const k = ((c + r) % 2 ? 0.88 : 1.04) * (0.92 + rand() * 0.16);
-    floorMesh.setColorAt(i, tint.setRGB(k * 0.96, k, k * 1.08));
+    markers.setMatrixAt(i, dummy.matrix);
   });
-  scene.add(floorMesh);
+  dummy.rotation.set(0, 0, 0);
+  scene.add(markers);
 
-  const pathMesh = new THREE.InstancedMesh(tileGeo, pathMat, pathList.length);
-  pathMesh.receiveShadow = true;
-  pathList.forEach(([c, r], i) => {
-    cellToWorld(c, r, dummy.position);
-    dummy.position.y = 0.07;
-    dummy.scale.set(1, 1.4, 1);
-    dummy.updateMatrix();
-    pathMesh.setMatrixAt(i, dummy.matrix);
-    const k = 0.9 + rand() * 0.22;
-    pathMesh.setColorAt(i, tint.setRGB(k * 0.94, k, k * 1.1));
+  /* ---- path as energy conduit: ribbon + edge rails per segment ---- */
+  const ribbonMat = stdMat('conduit', {
+    color: 0x12384e, roughness: 0.5, metalness: 0.4,
+    emissive: 0x0f5a7d, emissiveIntensity: 0.85
   });
-  dummy.scale.set(1, 1, 1);
-  scene.add(pathMesh);
+  const railMat = new THREE.MeshBasicMaterial({ color: 0x4fe6ff, transparent: true, opacity: 0.9 });
+  boardAnim.railMat = railMat;
+  SEGMENTS.forEach((seg) => {
+    const mid = seg.a.clone().add(seg.b).multiplyScalar(0.5);
+    const ang = Math.atan2(seg.b.x - seg.a.x, seg.b.z - seg.a.z);
+    const ribbon = new THREE.Mesh(new THREE.BoxGeometry(1.45, 0.1, seg.len + 1.45), ribbonMat);
+    ribbon.position.set(mid.x, 0.36, mid.z);
+    ribbon.rotation.y = ang;
+    ribbon.receiveShadow = true;
+    scene.add(ribbon);
+    [-0.78, 0.78].forEach((off) => {
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.16, seg.len + 1.45), railMat);
+      rail.position.set(mid.x + Math.cos(ang) * off, 0.4, mid.z - Math.sin(ang) * off);
+      rail.rotation.y = ang;
+      scene.add(rail);
+    });
+  });
+
+  /* animated chevrons flowing toward the core (direction cue) */
+  const CHEV = 34;
+  const chevShape = new THREE.Shape();
+  chevShape.moveTo(0, 0.42); chevShape.lineTo(0.34, -0.1); chevShape.lineTo(0.13, -0.1);
+  chevShape.lineTo(0.13, -0.38); chevShape.lineTo(-0.13, -0.38); chevShape.lineTo(-0.13, -0.1);
+  chevShape.lineTo(-0.34, -0.1); chevShape.closePath();
+  const chevGeo = new THREE.ShapeGeometry(chevShape);
+  chevGeo.rotateX(Math.PI / 2); /* tip +Y -> +Z travel dir */
+  const chevMat = new THREE.MeshBasicMaterial({
+    color: 0x8ff4ff, transparent: true, opacity: 0.75,
+    blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide
+  });
+  const chevrons = new THREE.InstancedMesh(chevGeo, chevMat, CHEV);
+  chevrons.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  scene.add(chevrons);
+  boardAnim.chevrons = {
+    mesh: chevrons, mat: chevMat, count: CHEV,
+    dummy: new THREE.Object3D(), pos: new THREE.Vector3(), dir: new THREE.Vector3()
+  };
+
+  /* spawn portal at path entry + core pad ring */
+  const entryDir = SEGMENTS[0].b.clone().sub(SEGMENTS[0].a).normalize();
+  /* portal at board edge: first waypoint is one cell off-board */
+  const spawnPos = PATH_POINTS[0].clone().addScaledVector(entryDir, CELL * 0.55);
+  const spawnMat = new THREE.MeshBasicMaterial({ color: 0xff7a4a, transparent: true, opacity: 0.9 });
+  boardAnim.spawnMat = spawnMat;
+  const portal = new THREE.Group();
+  portal.position.set(spawnPos.x, 0, spawnPos.z);
+  portal.rotation.y = Math.atan2(entryDir.x, entryDir.z);
+  const pylonMat = stdMat('portalPylon', {
+    color: 0x4a2c22, roughness: 0.55, metalness: 0.5,
+    emissive: 0x8a3410, emissiveIntensity: 0.7
+  });
+  [-0.95, 0.95].forEach((x) => {
+    const pylon = new THREE.Mesh(new THREE.BoxGeometry(0.28, 2.3, 0.28), pylonMat);
+    pylon.position.set(x, 1.15, 0);
+    pylon.castShadow = true;
+    portal.add(pylon);
+    const tip = new THREE.Mesh(new THREE.OctahedronGeometry(0.2, 0), spawnMat);
+    tip.position.set(x, 2.5, 0);
+    portal.add(tip);
+  });
+  const lintel = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.24, 0.3), pylonMat);
+  lintel.position.y = 2.32;
+  portal.add(lintel);
+  const portalGlow = new THREE.Mesh(
+    new THREE.PlaneGeometry(1.7, 2.15),
+    new THREE.MeshBasicMaterial({
+      color: 0xff8a4a, transparent: true, opacity: 0.16,
+      blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide
+    })
+  );
+  portalGlow.position.y = 1.12;
+  portal.add(portalGlow);
+  const spawnDisc = new THREE.Mesh(new THREE.CircleGeometry(1.05, 28),
+    new THREE.MeshBasicMaterial({
+      color: 0xff7a4a, transparent: true, opacity: 0.22,
+      blending: THREE.AdditiveBlending, depthWrite: false
+    }));
+  spawnDisc.rotation.x = -Math.PI / 2;
+  spawnDisc.position.y = 0.42;
+  portal.add(spawnDisc);
+  scene.add(portal);
+
+  const corePad = new THREE.Mesh(new THREE.RingGeometry(1.25, 1.5, 40),
+    new THREE.MeshBasicMaterial({
+      color: 0x35e6ff, transparent: true, opacity: 0.55,
+      blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide
+    }));
+  corePad.rotation.x = -Math.PI / 2;
+  const corePos = cellToWorld(CORE_CELL[0], CORE_CELL[1]);
+  corePad.position.set(corePos.x, 0.36, corePos.z);
+  scene.add(corePad);
 })();
 
 /* ============================ 4b. ENVIRONMENT ============================
@@ -995,6 +1186,25 @@ function updateEnvironment(dt) {
     }
     dust.points.geometry.attributes.position.needsUpdate = true;
   }
+  /* phase 15: conduit chevrons flow toward the core; rails/spawn pulse */
+  const chev = boardAnim.chevrons;
+  if (chev) {
+    const spacing = PATH_LENGTH / chev.count;
+    const offset = (t * 2.6) % spacing;
+    for (let i = 0; i < chev.count; i++) {
+      samplePath(i * spacing + offset, chev.pos, chev.dir);
+      chev.dummy.position.set(chev.pos.x, 0.43, chev.pos.z);
+      chev.dummy.rotation.set(0, Math.atan2(chev.dir.x, chev.dir.z), 0);
+      const s = 0.9 + Math.sin(t * 5 + i * 0.9) * 0.12;
+      chev.dummy.scale.set(s, 1, s);
+      chev.dummy.updateMatrix();
+      chev.mesh.setMatrixAt(i, chev.dummy.matrix);
+    }
+    chev.mesh.instanceMatrix.needsUpdate = true;
+    chev.mat.opacity = 0.62 + Math.sin(t * 3.2) * 0.16;
+  }
+  if (boardAnim.railMat) boardAnim.railMat.opacity = 0.78 + Math.sin(t * 2.4) * 0.18;
+  if (boardAnim.spawnMat) boardAnim.spawnMat.opacity = 0.72 + Math.sin(t * 4.2) * 0.26;
   const flow = envAnim.flow;
   if (flow) {
     const spacing = PATH_LENGTH / flow.count;
@@ -1002,7 +1212,7 @@ function updateEnvironment(dt) {
     for (let i = 0; i < flow.count; i++) {
       const d = i * spacing + offset;
       samplePath(d, flow.pos, flow.dir);
-      flow.dummy.position.set(flow.pos.x, 0.24 + Math.sin(t * 4 + i) * 0.03, flow.pos.z);
+      flow.dummy.position.set(flow.pos.x, 0.5 + Math.sin(t * 4 + i) * 0.03, flow.pos.z);
       flow.dummy.rotation.set(0, Math.atan2(flow.dir.x, flow.dir.z), 0);
       flow.dummy.scale.set(0.65, 0.4, 1.9);
       flow.dummy.updateMatrix();
@@ -1015,6 +1225,7 @@ function updateEnvironment(dt) {
 /* ---- data core ---- */
 const coreGroup = new THREE.Group();
 coreGroup.position.copy(cellToWorld(CORE_CELL[0], CORE_CELL[1]));
+coreGroup.position.y = 0.3; /* phase 15: sit on raised tile plate */
 scene.add(coreGroup);
 
 /* Phase 12 core rebuild: the old plain teal octahedron in an open shell
@@ -1149,11 +1360,25 @@ const coreLight = new THREE.PointLight(0x35e6ff, 2.2, 16, 2);
 coreLight.position.y = 1.6;
 coreGroup.add(coreLight);
 
-/* ---- hover highlight ---- */
-const hoverMesh = new THREE.Mesh(
-  new THREE.BoxGeometry(CELL * 0.9, 0.05, CELL * 0.9),
-  new THREE.MeshBasicMaterial({ color: 0x4fe6ff, transparent: true, opacity: 0.16, depthWrite: false })
-);
+/* ---- hover highlight: fill + bright corner frame (phase 15) ---- */
+const hoverMesh = new THREE.Group();
+const hoverFillMat = new THREE.MeshBasicMaterial({
+  color: 0x4fe6ff, transparent: true, opacity: 0.18, depthWrite: false
+});
+const hoverFrameMat = new THREE.MeshBasicMaterial({ color: 0x4fe6ff, transparent: true, opacity: 0.95 });
+const hoverFill = new THREE.Mesh(new THREE.BoxGeometry(CELL * 0.92, 0.06, CELL * 0.92), hoverFillMat);
+hoverMesh.add(hoverFill);
+[[-0.86, -0.86], [0.86, -0.86], [-0.86, 0.86], [0.86, 0.86]].forEach(([x, z]) => {
+  const post = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.34, 0.11), hoverFrameMat);
+  post.position.set(x, 0.17, z);
+  hoverMesh.add(post);
+});
+[[0, -0.86, CELL * 0.92, 0.09], [0, 0.86, CELL * 0.92, 0.09],
+ [-0.86, 0, 0.09, CELL * 0.92], [0.86, 0, 0.09, CELL * 0.92]].forEach(([x, z, w, d]) => {
+  const edge = new THREE.Mesh(new THREE.BoxGeometry(w, 0.07, d), hoverFrameMat);
+  edge.position.set(x, 0.05, z);
+  hoverMesh.add(edge);
+});
 hoverMesh.visible = false;
 scene.add(hoverMesh);
 
@@ -2251,6 +2476,7 @@ function createTower(type, col, row) {
   const vis = createTowerVisual(type);
   const pos = cellToWorld(col, row);
   vis.group.position.copy(pos);
+  vis.group.position.y = 0.3; /* phase 15: raised tile plate top */
   scene.add(vis.group);
 
   /* red compromise ring, hidden until an injection lands */
@@ -2958,7 +3184,7 @@ function updateEnemies(dt) {
     samplePath(e.progress, tmpPos, tmpDir);
     e.mesh.position.set(
       tmpPos.x,
-      Math.sin(state.elapsed * 6 + e.phase) * 0.06 + (e.kind === 'spammer' ? 0.35 : 0),
+      0.41 + Math.sin(state.elapsed * 6 + e.phase) * 0.06 + (e.kind === 'spammer' ? 0.35 : 0), /* phase 15: conduit top */
       tmpPos.z
     );
     e.mesh.rotation.y = Math.atan2(tmpDir.x, tmpDir.z);
@@ -3227,7 +3453,7 @@ rangeRing.add(rangeRingFill);
 /* group carries the rotation so scale.set(range, range, 1) scales the disc
    in its own plane before it is laid flat — outer edge stays exactly range */
 rangeRing.rotation.x = -Math.PI / 2;
-rangeRing.position.y = 0.14;
+rangeRing.position.y = 0.36;
 rangeRing.visible = false;
 scene.add(rangeRing);
 
@@ -3259,7 +3485,7 @@ function selectTower(tower) {
   clearBuild();
   el.towerPanel.classList.remove('hidden');
   rangeRing.visible = true;
-  rangeRing.position.set(tower.mesh.position.x, 0.14, tower.mesh.position.z);
+  rangeRing.position.set(tower.mesh.position.x, 0.36, tower.mesh.position.z);
   rangeRing.scale.set(tower.range, tower.range, 1);
   updatePanel();
 }
@@ -3572,14 +3798,15 @@ function updateGhost() {
   Object.keys(ghosts).forEach((k) => { ghosts[k].group.visible = false; });
   g.group.visible = true;
   const p = cellToWorld(col, row);
-  g.group.position.set(p.x, 0.1, p.z);
+  g.group.position.set(p.x, 0.3, p.z);
   const col1 = valid ? 0x8dff9e : 0xff4a63;
   g.mats.forEach((m) => m.color.setHex(col1));
   g.mats[1].opacity = 0.28;
 
   hoverMesh.visible = true;
-  hoverMesh.position.set(p.x, 0.14, p.z);
-  hoverMesh.material.color.setHex(valid ? 0x4fe6ff : 0xff4a63);
+  hoverMesh.position.set(p.x, 0.34, p.z);
+  hoverFillMat.color.setHex(valid ? 0x4fe6ff : 0xff4a63);
+  hoverFrameMat.color.setHex(valid ? 0x4fe6ff : 0xff4a63);
 }
 
 function handleClick(clientX, clientY) {
