@@ -93,7 +93,7 @@ const LEVEL_MAX = 3;
 const LEVEL_DAMAGE = [1, 1.6, 2.4];
 const LEVEL_RANGE = [1, 1.08, 1.16];
 const LEVEL_RATE = [1, 1.1, 1.2];
-const LEVEL_SCALE = [1, 1.15, 1.3];
+const LEVEL_SCALE = [1.1, 1.24, 1.38]; /* phase 11: slightly larger in-cell */
 const FROST_SLOW = [0.5, 0.6, 0.7];
 const FROST_SLOW_DUR = [1.4, 1.8, 2.2];
 const PURIFIER_IMMUNITY = [9, 11, 13];
@@ -1629,7 +1629,7 @@ const shieldGeo = new THREE.SphereGeometry(1.02, 12, 8);
 function applyLevelVisual(tower) {
   const lvl = tower.level;
   tower.baseScale = LEVEL_SCALE[lvl - 1];
-  tower.baseGlow = 1.1 + lvl * 0.55;
+  tower.baseGlow = 1.9 + lvl * 0.6;
   if (!tower.compromised) {
     tower.glowMat.emissiveIntensity = tower.baseGlow;
     tower.glowMat.color.setHex(tower.def.color);
@@ -1645,18 +1645,36 @@ function applyLevelVisual(tower) {
   }
 }
 
+/* Phase 11 visibility: bright type-tinted bodies (never near-black on the
+   dark board), pale armor with a colored emissive rim tint, hot accents. */
+const TOWER_BODY = {
+  sentry:   { body: 0x3f7ea6, armor: 0x8fc3dd },
+  cannon:   { body: 0x9c6535, armor: 0xd69c58 },
+  frost:    { body: 0x5d97b5, armor: 0xb4def2 },
+  purifier: { body: 0x4f8264, armor: 0x93c9a4 }
+};
 function towerMaterials(type) {
   const def = TOWER_TYPES[type];
+  const pal = TOWER_BODY[type] || TOWER_BODY.sentry;
   return {
-    dark: stdMat('tw-dark-' + type, { color: 0x2c415a, roughness: 0.5, metalness: 0.6 }),
-    armor: stdMat('tw-armor-' + type, { color: 0x2c4158, roughness: 0.48, metalness: 0.72 }),
-    ice: stdMat('tw-ice-shard', {
-      color: 0xc9f4ff, emissive: 0x4f9fc4, emissiveIntensity: 0.45,
-      roughness: 0.16, metalness: 0.15, transparent: true, opacity: 0.78, flatShading: true
+    dark: stdMat('tw-dark-' + type, {
+      color: pal.body, emissive: def.color, emissiveIntensity: 0.22,
+      roughness: 0.45, metalness: 0.35
     }),
-    violet: stdMat('tw-purifier-violet', { color: 0x5b3a8c, roughness: 0.5, metalness: 0.6 }),
+    armor: stdMat('tw-armor-' + type, {
+      color: pal.armor, emissive: def.color, emissiveIntensity: 0.34,
+      roughness: 0.38, metalness: 0.45
+    }),
+    ice: stdMat('tw-ice-shard', {
+      color: 0xd8f7ff, emissive: 0x6fc4e8, emissiveIntensity: 0.85,
+      roughness: 0.16, metalness: 0.15, transparent: true, opacity: 0.88, flatShading: true
+    }),
+    violet: stdMat('tw-purifier-violet', {
+      color: 0x8660c2, emissive: 0x8dff9e, emissiveIntensity: 0.16,
+      roughness: 0.45, metalness: 0.4
+    }),
     glow: new THREE.MeshStandardMaterial({
-      color: def.color, emissive: def.color, emissiveIntensity: 1.9,
+      color: def.color, emissive: def.color, emissiveIntensity: 2.6,
       roughness: 0.3, metalness: 0.2
     })
   };
@@ -1685,6 +1703,27 @@ function createTowerVisual(type) {
     levelParts[lv - 2].push(m);
     return m;
   };
+
+  /* Phase 11: colored base glow disc + bright ring under every tower so it
+     pops off the dark board at gameplay distance. */
+  const baseDisc = new THREE.Mesh(
+    geo('p11-base-disc', () => new THREE.CircleGeometry(0.88, 28)),
+    new THREE.MeshBasicMaterial({
+      color: TOWER_TYPES[type].color, transparent: true, opacity: 0.5, depthWrite: false
+    })
+  );
+  baseDisc.rotation.x = -Math.PI / 2;
+  baseDisc.position.y = 0.03;
+  group.add(baseDisc);
+  const baseRing = new THREE.Mesh(
+    geo('p11-base-ring', () => new THREE.RingGeometry(0.88, 1.0, 36)),
+    new THREE.MeshBasicMaterial({
+      color: TOWER_TYPES[type].color, transparent: true, opacity: 0.95, depthWrite: false
+    })
+  );
+  baseRing.rotation.x = -Math.PI / 2;
+  baseRing.position.y = 0.045;
+  group.add(baseRing);
 
   if (type === 'sentry') {
     /* sleek fast turret: tapered angular hull, twin barrels, sensor slit */
@@ -1969,8 +2008,8 @@ function createTower(type, col, row) {
     immuneDuration: PURIFIER_IMMUNITY[0],
     level: 1,
     invested: def.cost,
-    baseScale: 1,
-    baseGlow: 1.9,
+    baseScale: LEVEL_SCALE[0],
+    baseGlow: 2.5,
     cooldown: 0.35 + Math.random() * 0.2,
     recoil: 0,
     target: null,
