@@ -98,16 +98,18 @@ const ENEMY_TYPES = {
   tank:     { name: 'TANK',     hp: 345, speed: 1.35, reward: 16, coreDamage: 22, color: 0xff5b4a, barColor: '#ff5b4a' },
   spammer:  { name: 'SPAMMER',  hp: 120, speed: 2.2,  reward: 10, coreDamage: 12, color: 0x8bff6a, barColor: '#8bff6a' },
   overlord: {
-    /* Phase 4 kill math (Map 1, 62 units): 62-unit serpentine path at speed 0.9 gives ~69s
-       exposure (~92s under continuous Lv1 Frost half-slow). A strong ~1.3k
-       credit build (4x Lv2 Verif Sentries + 2x Lv2 Verif Cannons + Frost +
-       Purifier) has ~230 raw DPS while in range; towers cover ~8.5 path units
-       each (~12.6s per tower with slow) -> ~2.9k gross, minus ~30% boss-cast
-       downtime and trash-targeting -> ~1.8k damage. Mica's clustered build
-       managed ~846. Base 625 x2.4 wave-8 scaling = 1500 effective: a strong
-       spread build kills it shortly before the core; clustered/natural builds
-       still leak it for 40. */
-    name: 'OVERLORD', hp: 625, speed: 0.9, reward: 150, coreDamage: 40,
+    /* Boss balance fix (2026-12-15), evidence-anchored: at 1500 effective HP
+       Mica's real retest build dealt only ~194 damage (boss survived 1306/1500)
+       and her earlier strongest clustered build ~846 — far below simulation,
+       because default 'first'/'fastest' targeting ignored the slow boss while
+       any trash was ahead/in range. Fix is two-part: (1) pickTarget gives the
+       boss priority for uncompromised towers, (2) HP cut to base 375 x2.4 =
+       900 effective at wave 8. Coverage simulation with boss priority
+       (Map 1, compromise downtime applied): weak clustered ~750 net (leaks),
+       natural decent ~1400, decent spread ~1900, strong ~2450 — so a decent
+       real build (sim is optimistic on placement) kills with difficulty,
+       a weak build still leaks it for 40. Speed/core damage unchanged. */
+    name: 'OVERLORD', hp: 375, speed: 0.9, reward: 150, coreDamage: 40,
     color: 0x6a2a8f, barColor: '#c07bff', boss: true,
     injectEvery: 3.5, injectRadius: 9, injectMax: 2, slowFactor: 0.5
   }
@@ -163,7 +165,7 @@ const COMPROMISE_LABEL = {
 };
 
 /* Phase 5: 12-wave campaign. Wave 3 gets the first Spammer (early injection hook);
-   wave 5 unchanged. Wave 12 finale OVERLORD has an explicit 1900 effective HP override
+   wave 5 unchanged. Wave 12 finale OVERLORD has an explicit 1400 effective HP override
    (boss.hp) because the wave-scaling formula is softened after wave 8. */
 const WAVE_TABLE = [
   { interval: 0.9,  groups: [['runner', 8]] },
@@ -187,13 +189,15 @@ const WAVE_TABLE = [
   {
     interval: 0.50,
     groups: [['runner', 10], ['sprinter', 10], ['spammer', 4], ['tank', 4]],
-    /* finale OVERLORD: explicit 1900 effective HP (no wave-scaling applied when hp is set) */
-    boss: { kind: 'overlord', at: 6, hp: 1900 }
+    /* finale OVERLORD: explicit 1400 effective HP (no wave-scaling when hp is set);
+       cut from 1900 with the wave-8 boss, kept relatively harder because waves
+       9-11 add ~1250 credits of upgrades before it */
+    boss: { kind: 'overlord', at: 6, hp: 1400 }
   }
 ];
 
 /* HP multiplier guardrail (phase 5): +20%/wave through wave 8, then +10%/wave.
-   Waves 1-8 unchanged (wave 8 = x2.4, overlord 625 x 2.4 = 1500); wave 12 = x2.8. */
+   Waves 1-8 unchanged (wave 8 = x2.4, overlord 375 x 2.4 = 900); wave 12 = x2.8. */
 function hpMulForWave(w) {
   return w <= 8 ? 1 + 0.2 * Math.max(0, w - 1) : 2.4 + 0.1 * (w - 8);
 }
@@ -554,17 +558,19 @@ const envAnim = { stripMat: null, crystalMat: null, beaconMat: null, beamMat: nu
   /* back + side skyline; front (camera side) stays low/clear */
   const towers = [];
   for (let i = 0; i < 34; i++) {
-    const back = i < 20;
-    const h = back ? 3.5 + rand() * 7.5 : 1.8 + rand() * 3.6;
+    const back = i < 24;
+    const h = back ? 3.5 + rand() * 7.5 : 1.6 + rand() * 2.6;
     const w = 1.6 + rand() * 3.0;
     const d = 1.6 + rand() * 3.0;
     let x, z;
     if (back) {
-      x = -halfW - 9 + rand() * (halfW * 2 + 18);
-      z = -(halfD + 4.5 + rand() * 8.5);
+      x = -halfW - 11 + rand() * (halfW * 2 + 22);
+      z = -(halfD + 7 + rand() * 9);
     } else {
-      x = (rand() > 0.5 ? 1 : -1) * (halfW + 5.5 + rand() * 9);
-      z = -halfD - 4 + rand() * (halfD * 2 + 2);
+      /* side buildings kept far out and low so they never loom over the
+         board like floating cardboard boxes */
+      x = (rand() > 0.5 ? 1 : -1) * (halfW + 11 + rand() * 10);
+      z = -halfD - 6 + rand() * (halfD * 2);
     }
     towers.push({ x, z, w, d, h });
     const mesh = new THREE.Mesh(
@@ -572,13 +578,13 @@ const envAnim = { stripMat: null, crystalMat: null, beaconMat: null, beamMat: nu
       [blockMat, blockMat, roofMat, roofMat, blockMat, blockMat]
     );
     mesh.position.set(x, h / 2 - 0.3, z);
-    mesh.rotation.y = (rand() - 0.5) * 0.35;
+    mesh.rotation.y = (rand() - 0.5) * 0.12;
     scene.add(mesh);
     if (rand() > 0.4) {
+      /* child of the building so the strip stays glued to its face */
       const strip = new THREE.Mesh(geo('strip' + i, () => new THREE.BoxGeometry(w * 0.92, 0.09, 0.09)), stripMat);
-      strip.position.set(x, h * (0.45 + rand() * 0.4), z + d / 2 + 0.03);
-      strip.rotation.y = mesh.rotation.y;
-      scene.add(strip);
+      strip.position.set(0, h * (0.45 + rand() * 0.4) - h / 2 + 0.3, d / 2 + 0.03);
+      mesh.add(strip);
     }
     if (h > 7.5) {
       const beacon = new THREE.Mesh(beaconGeo, beaconMat);
@@ -705,8 +711,8 @@ const envAnim = { stripMat: null, crystalMat: null, beaconMat: null, beamMat: nu
     pillar.castShadow = true;
     scene.add(pillar);
     const slit = new THREE.Mesh(geo('slit' + i, () => new THREE.BoxGeometry(0.1, h * 0.72, 0.1)), slitMat);
-    slit.position.set(x, h / 2 - 0.1, z + 0.48);
-    scene.add(slit);
+    slit.position.set(0, 0.05, 0.48);
+    pillar.add(slit);
     const tip = new THREE.Mesh(beaconGeo, beaconMat);
     tip.position.set(x, h - 0.02, z);
     scene.add(tip);
@@ -1795,6 +1801,13 @@ function pickTarget(tower) {
     const d2 = dx * dx + dz * dz;
     if (d2 > r2) continue;
 
+    /* Boss priority (2026-12-15): the OVERLORD is slow and spawns mid-swarm,
+       so 'first'/'fastest' rules ignored it while any trash was in range —
+       real builds dealt ~194 damage to it. An uncompromised tower always
+       engages the boss in range; a rewritten (compromised) tower keeps its
+       corrupted rule, so injection still hurts. */
+    if (e.def.boss && !tower.compromised) return e;
+
     let score;
     switch (tower.rules.targeting) {
       case 'fastest': score = e.speedNow; break;
@@ -2110,7 +2123,7 @@ function createEnemyVisual(kind) {
   return { group, barY, bubble, bubbleMat };
 }
 
-/* hpOverride (phase 5): used by the wave-12 finale OVERLORD for its explicit 1900 HP */
+/* hpOverride (phase 5): used by the wave-12 finale OVERLORD for its explicit 1400 HP */
 function spawnEnemy(kind, hpOverride) {
   const def = ENEMY_TYPES[kind];
   const vis = createEnemyVisual(kind);
@@ -3216,13 +3229,9 @@ function animate() {
   updateEnemyBars();
   updateTowerBubbles(raw);
 
-  /* camera parallax */
-  const tx = pointerInside && !state.over ? mouseNX * 1.6 : 0;
-  const ty = pointerInside && !state.over ? -mouseNY * 0.9 : 0;
-  const k = Math.min(1, raw * 3);
-  camera.position.x += (CAM_BASE.x + tx - camera.position.x) * k;
-  camera.position.y += (CAM_BASE.y + ty - camera.position.y) * k;
-  camera.position.z += (CAM_BASE.z - camera.position.z) * k;
+  /* camera is fixed: mouse parallax made the skyline boxes appear to
+     slide/sway against the board ("moving cardboard") */
+  camera.position.copy(CAM_BASE);
   camera.lookAt(0, 0, 1.2);
 
   /* timers */
