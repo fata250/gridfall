@@ -1384,12 +1384,19 @@ scene.add(hoverMesh);
 
 /* ============================ 5. AUDIO ============================ */
 
+/* Procedural WebAudio only — no external files. Layered synthesis per event,
+   master compressor/limiter, per-sound throttling so massed fire stays clean,
+   ambient pad + bass pulse that lifts during waves. Mute (M) ramps master. */
 const Audio = (() => {
   let ctx = null;
-  let master = null;
+  let master = null;   // master gain -> compressor -> destination
+  let sfxBus = null;
+  let musicBus = null;
   let muted = false;
   let noiseBuffer = null;
   let ambient = null;
+  let waveActive = false;
+  const lastPlay = {}; // throttle timestamps per key
 
   function init() {
     try {
@@ -1397,58 +1404,91 @@ const Audio = (() => {
       const AC = window.AudioContext || window.webkitAudioContext;
       if (!AC) return;
       ctx = new AC();
+      const comp = ctx.createDynamicsCompressor();
+      comp.threshold.value = -18;
+      comp.knee.value = 24;
+      comp.ratio.value = 12;
+      comp.attack.value = 0.003;
+      comp.release.value = 0.18;
+      comp.connect(ctx.destination);
       master = ctx.createGain();
-      master.gain.value = 0.5;
-      master.connect(ctx.destination);
+      master.gain.value = muted ? 0 : 0.55;
+      master.connect(comp);
+      sfxBus = ctx.createGain(); sfxBus.gain.value = 0.9; sfxBus.connect(master);
+      musicBus = ctx.createGain(); musicBus.gain.value = 0.8; musicBus.connect(master);
 
-      const len = Math.floor(ctx.sampleRate * 0.4);
+      const len = Math.floor(ctx.sampleRate * 1.2);
       noiseBuffer = ctx.createBuffer(1, len, ctx.sampleRate);
       const data = noiseBuffer.getChannelData(0);
-      for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+      let brown = 0;
+      for (let i = 0; i < len; i++) {
+        const white = Math.random() * 2 - 1;
+        brown = (brown + 0.02 * white) / 1.02; // soften into rumble-friendly noise
+        data[i] = white * 0.55 + brown * 2.2;
+      }
     } catch (e) {
-      ctx = null; master = null; noiseBuffer = null;
+      ctx = null; master = null; sfxBus = null; musicBus = null; noiseBuffer = null;
     }
   }
 
-  function tone(freq, dur, type, gain, slideTo) {
+  /* returns false when this key fired too recently (massed-fire guard) */
+  function throttle(key, minGap) {
+    if (!ctx) return false;
+    const t = ctx.currentTime;
+    if (lastPlay[key] !== undefined && t - lastPlay[key] < minGap) return false;
+    lastPlay[key] = t;
+    return true;
+  }
+
+  function tone(freq, dur, type, gain, slideTo, delay = 0, bus) {
     if (!ctx || muted) return;
     try {
-      const t = ctx.currentTime;
+      const t = ctx.currentTime + delay;
       const osc = ctx.createOscillator();
       const g = ctx.createGain();
       osc.type = type;
       osc.frequency.setValueAtTime(freq, t);
       if (slideTo) osc.frequency.exponentialRampToValueAtTime(Math.max(20, slideTo), t + dur);
       g.gain.setValueAtTime(0.0001, t);
-      g.gain.exponentialRampToValueAtTime(gain, t + 0.008);
+      g.gain.exponentialRampToValueAtTime(gain, t + Math.min(0.012, dur * 0.25));
       g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-      osc.connect(g).connect(master);
+      osc.connect(g).connect(bus || sfxBus);
       osc.start(t);
-      osc.stop(t + dur + 0.02);
+      osc.stop(t + dur + 0.03);
     } catch (e) { /* audio failure must never break the game */ }
   }
 
-  function noise(dur, gain, filterFreq, q = 1) {
+  function noise(dur, gain, filterFreq, q = 1, type = 'bandpass', delay = 0, sweepTo = 0) {
     if (!ctx || muted || !noiseBuffer) return;
     try {
-      const t = ctx.currentTime;
+      const t = ctx.currentTime + delay;
       const src = ctx.createBufferSource();
       src.buffer = noiseBuffer;
-      const bp = ctx.createBiquadFilter();
-      bp.type = 'bandpass';
-      bp.frequency.value = filterFreq;
-      bp.Q.value = q;
+      src.loop = true;
+      src.playbackRate.value = 0.85 + Math.random() * 0.3;
+      const f = ctx.createBiquadFilter();
+      f.type = type;
+      f.frequency.setValueAtTime(filterFreq, t);
+      if (sweepTo) f.frequency.exponentialRampToValueAtTime(Math.max(30, sweepTo), t + dur);
+      f.Q.value = q;
       const g = ctx.createGain();
-      g.gain.setValueAtTime(gain, t);
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(gain, t + 0.008);
       g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-      src.connect(bp).connect(g).connect(master);
-      src.start(t);
-      src.stop(t + dur + 0.02);
+      src.connect(f).connect(g).connect(sfxBus);
+      src.start(t, Math.random() * 0.5);
+      src.stop(t + dur + 0.03);
     } catch (e) { /* ignore */ }
   }
 
-  /* quiet detuned low pad that runs while a game is in progress; routed
-     through master so mute (M) silences it with everything else */
+  /* sub thump: pitch-dropping sine, the weight under booms and core hits */
+  function thump(freq, dur, gain, delay = 0) {
+    tone(freq, dur, 'sine', gain, Math.max(24, freq * 0.38), delay);
+  }
+
+  /* detuned pad (Am(add9) colour) + gated bass pulse; pad runs in-game,
+     bass lifts only while a wave is active. Routed through musicBus/master
+     so mute silences everything. */
   function startAmbient() {
     if (!ctx || muted) return;
     try {
@@ -1456,55 +1496,94 @@ const Audio = (() => {
         const g = ctx.createGain();
         g.gain.value = 0.0001;
         const lp = ctx.createBiquadFilter();
-        lp.type = 'lowpass'; lp.frequency.value = 300; lp.Q.value = 0.4;
-        const o1 = ctx.createOscillator(); o1.type = 'sine'; o1.frequency.value = 55;
-        const o2 = ctx.createOscillator(); o2.type = 'triangle'; o2.frequency.value = 82.4;
-        const o2g = ctx.createGain(); o2g.gain.value = 0.4;
-        const lfo = ctx.createOscillator(); lfo.type = 'sine'; lfo.frequency.value = 0.1;
-        const lfoG = ctx.createGain(); lfoG.gain.value = 0.008;
-        o1.connect(lp);
-        o2.connect(o2g).connect(lp);
-        lp.connect(g).connect(master);
-        lfo.connect(lfoG).connect(g.gain);
-        o1.start(); o2.start(); lfo.start();
-        ambient = { g };
+        lp.type = 'lowpass'; lp.frequency.value = 620; lp.Q.value = 0.4;
+        // A2 E3 B3 E4 — open, slightly tense
+        [[110, 'sine', 0.5], [164.8, 'triangle', 0.3], [246.9, 'sine', 0.18], [329.6, 'sine', 0.1]]
+          .forEach(([f, type, lvl]) => {
+            const o = ctx.createOscillator(); o.type = type; o.frequency.value = f;
+            o.detune.value = (Math.random() - 0.5) * 7;
+            const og = ctx.createGain(); og.gain.value = lvl;
+            o.connect(og).connect(lp); o.start();
+          });
+        const lfo = ctx.createOscillator(); lfo.type = 'sine'; lfo.frequency.value = 0.07;
+        const lfoG = ctx.createGain(); lfoG.gain.value = 190;
+        lfo.connect(lfoG).connect(lp.frequency); lfo.start();
+        lp.connect(g).connect(musicBus);
+
+        /* bass pulse: 55Hz sine chopped by a 2Hz gate, gain set by wave state */
+        const bass = ctx.createOscillator(); bass.type = 'sine'; bass.frequency.value = 55;
+        const bassTone = ctx.createOscillator(); bassTone.type = 'triangle'; bassTone.frequency.value = 110;
+        const bassToneG = ctx.createGain(); bassToneG.gain.value = 0.25;
+        const gate = ctx.createGain(); gate.gain.value = 0.5;
+        const gateLfo = ctx.createOscillator(); gateLfo.type = 'square'; gateLfo.frequency.value = 2;
+        const gateDepth = ctx.createGain(); gateDepth.gain.value = 0.5;
+        gateLfo.connect(gateDepth).connect(gate.gain);
+        const bassGain = ctx.createGain(); bassGain.gain.value = 0.0001;
+        bass.connect(gate); bassTone.connect(bassToneG).connect(gate);
+        gate.connect(bassGain).connect(musicBus);
+        bass.start(); bassTone.start(); gateLfo.start();
+
+        ambient = { g, bassGain };
       }
       const t = ctx.currentTime;
       ambient.g.gain.cancelScheduledValues(t);
       ambient.g.gain.setValueAtTime(Math.max(0.0001, ambient.g.gain.value), t);
-      ambient.g.gain.exponentialRampToValueAtTime(0.03, t + 1.4);
+      ambient.g.gain.exponentialRampToValueAtTime(0.045, t + 1.6);
+      applyBassLevel();
     } catch (e) { /* ignore */ }
   }
 
-  function stopAmbient() {
+  function applyBassLevel() {
     if (!ctx || !ambient) return;
     try {
       const t = ctx.currentTime;
-      ambient.g.gain.cancelScheduledValues(t);
-      ambient.g.gain.setValueAtTime(Math.max(0.0001, ambient.g.gain.value), t);
-      ambient.g.gain.exponentialRampToValueAtTime(0.0001, t + 0.35);
+      ambient.bassGain.gain.cancelScheduledValues(t);
+      ambient.bassGain.gain.setValueAtTime(Math.max(0.0001, ambient.bassGain.gain.value), t);
+      ambient.bassGain.gain.exponentialRampToValueAtTime(waveActive ? 0.05 : 0.0001, t + (waveActive ? 0.8 : 0.5));
     } catch (e) { /* ignore */ }
   }
 
-  /* rising warning tone during an injection wind-up (boss version lower/wider) */
+  function setWaveActive(on) {
+    waveActive = !!on;
+    applyBassLevel();
+  }
+
+  function stopAmbient() {
+    waveActive = false;
+    if (!ctx || !ambient) return;
+    try {
+      const t = ctx.currentTime;
+      [ambient.g, ambient.bassGain].forEach((n) => {
+        n.gain.cancelScheduledValues(t);
+        n.gain.setValueAtTime(Math.max(0.0001, n.gain.value), t);
+        n.gain.exponentialRampToValueAtTime(0.0001, t + 0.4);
+      });
+    } catch (e) { /* ignore */ }
+  }
+
+  /* rising warning during injection wind-up, with a glitchy undertone */
   function injectWindup(boss) {
-    if (!ctx || muted) return;
+    if (!ctx || muted || !throttle('windup', 0.3)) return;
     try {
       const t = ctx.currentTime;
       const dur = 0.85;
       const osc = ctx.createOscillator();
       const g = ctx.createGain();
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass'; lp.frequency.value = boss ? 900 : 1600;
       osc.type = 'sawtooth';
-      const f0 = boss ? 110 : 300;
-      const f1 = boss ? 320 : 820;
-      osc.frequency.setValueAtTime(f0, t);
-      osc.frequency.exponentialRampToValueAtTime(f1, t + dur);
+      osc.frequency.setValueAtTime(boss ? 110 : 300, t);
+      osc.frequency.exponentialRampToValueAtTime(boss ? 330 : 840, t + dur);
       g.gain.setValueAtTime(0.0001, t);
-      g.gain.exponentialRampToValueAtTime(boss ? 0.07 : 0.045, t + dur * 0.85);
+      g.gain.exponentialRampToValueAtTime(boss ? 0.06 : 0.04, t + dur * 0.85);
       g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-      osc.connect(g).connect(master);
+      osc.connect(lp).connect(g).connect(sfxBus);
       osc.start(t);
       osc.stop(t + dur + 0.03);
+      // data-glitch chirps riding the rise
+      for (let i = 0; i < 4; i++) {
+        tone(900 + Math.random() * 1400, 0.04, 'square', 0.018, 300, 0.12 + i * 0.17);
+      }
     } catch (e) { /* ignore */ }
   }
 
@@ -1512,56 +1591,180 @@ const Audio = (() => {
     init,
     startAmbient,
     stopAmbient,
+    setWaveActive,
     get muted() { return muted; },
     toggleMute() {
       muted = !muted;
-      try { if (master) master.gain.value = muted ? 0 : 0.5; } catch (e) { /* ignore */ }
+      try {
+        if (master && ctx) {
+          const t = ctx.currentTime;
+          master.gain.cancelScheduledValues(t);
+          master.gain.setValueAtTime(master.gain.value, t);
+          master.gain.linearRampToValueAtTime(muted ? 0 : 0.55, t + 0.06);
+        }
+      } catch (e) { /* ignore */ }
+      if (!muted) startAmbient();
       return muted;
     },
+
+    /* layered shots, throttled per tower type */
     shoot(type) {
-      if (type === 'cannon') { tone(150, 0.16, 'square', 0.14, 70); noise(0.1, 0.16, 700, 0.8); }
-      else if (type === 'frost') { tone(1200, 0.14, 'sine', 0.05, 2100); }
-      else { tone(760, 0.05, 'square', 0.07, 420); }
+      if (type === 'cannon') {
+        if (!throttle('shoot-cannon', 0.09)) return;
+        thump(120, 0.28, 0.22);
+        noise(0.22, 0.2, 900, 0.6, 'lowpass', 0, 160);
+        tone(210, 0.12, 'square', 0.06, 70);
+      } else if (type === 'frost') {
+        if (!throttle('shoot-frost', 0.35)) return;
+        tone(1568, 0.3, 'sine', 0.035, 2349);
+        tone(2093, 0.24, 'sine', 0.022, 3136, 0.05);
+        noise(0.3, 0.02, 5200, 2.5, 'highpass');
+      } else if (type === 'purifier') {
+        if (!throttle('shoot-purifier', 0.4)) return;
+        tone(523, 0.35, 'sine', 0.04, 784);
+        tone(1046, 0.3, 'sine', 0.02, 1568, 0.04);
+      } else { /* sentry: zap + click */
+        if (!throttle('shoot-sentry', 0.045)) return;
+        const base = 820 + Math.random() * 160;
+        tone(base, 0.07, 'square', 0.045, base * 0.45);
+        tone(base * 2, 0.04, 'sine', 0.02, base);
+        noise(0.03, 0.025, 3400, 1.2, 'highpass');
+      }
     },
-    hit() { noise(0.05, 0.05, 2200, 1.5); },
-    death() { noise(0.24, 0.16, 420, 0.7); tone(140, 0.18, 'sawtooth', 0.06, 50); },
-    coreHit() { tone(90, 0.5, 'sawtooth', 0.2, 38); noise(0.3, 0.2, 300, 0.6); },
-    place() { tone(520, 0.07, 'square', 0.09); setTimeout(() => tone(780, 0.1, 'square', 0.08), 70); },
-    sell() { tone(600, 0.08, 'triangle', 0.09); setTimeout(() => tone(340, 0.12, 'triangle', 0.08), 70); },
-    error() { tone(160, 0.14, 'square', 0.1, 110); },
-    ui() { tone(880, 0.03, 'sine', 0.05); },
-    patch() { tone(420, 0.06, 'triangle', 0.08); setTimeout(() => tone(900, 0.09, 'triangle', 0.07), 60); },
-    block() { tone(1000, 0.07, 'sine', 0.07, 1500); setTimeout(() => tone(700, 0.08, 'sine', 0.05), 60); },
+    hit() {
+      if (!throttle('hit', 0.07)) return;
+      noise(0.045, 0.035, 2400, 1.4);
+      tone(1900 + Math.random() * 700, 0.03, 'sine', 0.012, 900);
+    },
+
+    /* explosion scaled by enemy kind */
+    death(kind) {
+      if (!throttle('death', 0.05)) return;
+      const big = kind === 'tank';
+      thump(big ? 95 : 130, big ? 0.5 : 0.3, big ? 0.26 : 0.15);
+      noise(big ? 0.55 : 0.32, big ? 0.24 : 0.14, big ? 700 : 1100, 0.5, 'lowpass', 0, 120);
+      noise(0.12, 0.06, 3000, 0.8, 'highpass');
+      if (kind === 'spammer') tone(740, 0.22, 'square', 0.05, 140, 0.02); // signal dies
+    },
+    coreHit(dmg = 10, boss = false) {
+      const s = Math.min(1, 0.45 + dmg / 45);
+      thump(78, 0.65, 0.34 * s + (boss ? 0.1 : 0));
+      noise(0.45, 0.26 * s, 520, 0.5, 'lowpass', 0, 90);
+      tone(196, 0.4, 'sawtooth', 0.07 * s, 65);
+      tone(1244, 0.3, 'sine', 0.03, 622, 0.03); // core alarm ping
+    },
+
+    place() {
+      thump(160, 0.16, 0.14);
+      noise(0.09, 0.08, 1400, 0.7, 'lowpass', 0, 300);
+      tone(523, 0.08, 'square', 0.06);
+      tone(784, 0.12, 'square', 0.055, 0, 0.07);
+    },
+    sell() {
+      tone(784, 0.09, 'triangle', 0.07);
+      tone(587, 0.1, 'triangle', 0.06, 0, 0.07);
+      tone(392, 0.16, 'triangle', 0.06, 0, 0.14);
+      noise(0.08, 0.03, 4200, 2, 'highpass', 0.05);
+    },
+    error() {
+      if (!throttle('error', 0.15)) return;
+      tone(185, 0.13, 'square', 0.08, 147);
+      tone(147, 0.16, 'square', 0.07, 110, 0.09);
+    },
+    ui() {
+      if (!throttle('ui', 0.04)) return;
+      tone(1046, 0.04, 'sine', 0.035, 1318);
+    },
+    patch() {
+      [659, 880, 1318].forEach((f, i) => tone(f, 0.14, 'triangle', 0.055, 0, i * 0.06));
+      noise(0.16, 0.02, 6000, 2, 'highpass');
+    },
+    block() {
+      tone(1318, 0.1, 'sine', 0.06, 1760);
+      tone(880, 0.14, 'sine', 0.045, 660, 0.07);
+      noise(0.1, 0.03, 3600, 1.5, 'bandpass');
+    },
+    /* injection landed: alarm + digital glitch burst */
     alarm() {
-      tone(220, 0.45, 'sawtooth', 0.1, 130);
-      setTimeout(() => tone(200, 0.35, 'sawtooth', 0.08, 110), 220);
+      if (!throttle('alarm', 0.25)) return;
+      tone(233, 0.4, 'sawtooth', 0.09, 117);
+      tone(220, 0.34, 'sawtooth', 0.07, 110, 0.18);
+      for (let i = 0; i < 6; i++) {
+        tone(400 + Math.random() * 1800, 0.035, 'square', 0.03, 200, i * 0.045);
+      }
+      noise(0.2, 0.05, 1800, 0.8, 'bandpass', 0, 500);
     },
-    flip() { tone(120, 0.22, 'sawtooth', 0.13, 60); noise(0.16, 0.1, 520, 0.7); },
-    purify() { tone(660, 0.18, 'sine', 0.06, 1320); setTimeout(() => tone(990, 0.22, 'sine', 0.05, 660), 90); },
-    upgrade() { tone(480, 0.08, 'triangle', 0.09, 640); setTimeout(() => tone(960, 0.14, 'triangle', 0.08, 1280), 80); },
+    flip() {
+      if (!throttle('flip', 0.2)) return;
+      tone(392, 0.18, 'sawtooth', 0.07, 98);
+      noise(0.14, 0.07, 900, 0.7, 'bandpass', 0, 240);
+      thump(90, 0.22, 0.12, 0.02);
+    },
+    /* cleanse chime: rising bell arpeggio */
+    purify() {
+      if (!throttle('purify', 0.3)) return;
+      [784, 1046, 1568].forEach((f, i) => {
+        tone(f, 0.34, 'sine', 0.045, 0, i * 0.07);
+        tone(f * 2, 0.18, 'sine', 0.014, 0, i * 0.07);
+      });
+      noise(0.3, 0.018, 7000, 2, 'highpass');
+    },
+    upgrade() {
+      [523, 659, 784, 1046].forEach((f, i) => tone(f, 0.16, 'triangle', 0.06, 0, i * 0.065));
+      thump(130, 0.2, 0.1, 0.18);
+      noise(0.2, 0.025, 5000, 2, 'highpass', 0.1);
+    },
     injectWindup,
     bossSpawn() {
-      tone(72, 1.1, 'sawtooth', 0.17, 34);
-      noise(0.55, 0.13, 180, 0.5);
-      setTimeout(() => tone(210, 0.7, 'square', 0.07, 58), 120);
-      setTimeout(() => tone(140, 0.9, 'sawtooth', 0.09, 42), 380);
+      thump(58, 1.4, 0.34);
+      tone(65, 1.2, 'sawtooth', 0.13, 33);
+      tone(69, 1.2, 'sawtooth', 0.1, 35, 0.02); // beating dissonance
+      noise(0.8, 0.14, 240, 0.5, 'lowpass', 0, 70);
+      tone(466, 0.7, 'square', 0.045, 116, 0.15);
+      tone(311, 0.9, 'sawtooth', 0.07, 52, 0.42);
     },
-    bossPulse() {
-      tone(52, 0.42, 'sine', 0.085, 40);
-      noise(0.16, 0.03, 140, 0.8);
+    /* heartbeat while boss alive; intensity 0..1 rises as its HP falls */
+    bossPulse(intensity = 0) {
+      const g = 0.07 + intensity * 0.09;
+      thump(52, 0.3, g);
+      thump(48, 0.24, g * 0.7, 0.16);
+      if (intensity > 0.55) tone(880, 0.12, 'sine', 0.02, 660, 0.05);
     },
     bossDeath() {
-      tone(120, 0.9, 'sawtooth', 0.17, 28);
-      noise(0.8, 0.22, 260, 0.5);
-      setTimeout(() => tone(392, 0.35, 'triangle', 0.08), 120);
-      setTimeout(() => tone(523, 0.4, 'triangle', 0.08), 240);
-      setTimeout(() => tone(784, 0.55, 'triangle', 0.09), 360);
+      thump(64, 1.3, 0.4);
+      noise(1.1, 0.3, 800, 0.5, 'lowpass', 0, 60);
+      noise(0.35, 0.1, 3400, 0.8, 'highpass');
+      noise(0.7, 0.16, 420, 0.6, 'lowpass', 0.22, 80);
+      [392, 523, 659, 784].forEach((f, i) => tone(f, 0.5, 'triangle', 0.07, 0, 0.3 + i * 0.13));
     },
+    /* wave horn: stacked saw chord through a swell */
     waveStart() {
-      [392, 523, 659].forEach((f, i) => setTimeout(() => tone(f, 0.32, 'triangle', 0.09), i * 95));
+      [196, 294, 392].forEach((f) => tone(f, 0.55, 'sawtooth', 0.045, f * 1.01));
+      tone(587, 0.4, 'triangle', 0.06, 0, 0.12);
+      thump(98, 0.4, 0.14);
+      noise(0.3, 0.03, 1200, 0.7, 'bandpass', 0, 2600);
     },
     waveClear() {
-      [523, 659, 784, 1046].forEach((f, i) => setTimeout(() => tone(f, 0.26, 'triangle', 0.08), i * 80));
+      [523, 659, 784, 1046].forEach((f, i) => {
+        tone(f, 0.34, 'triangle', 0.065, 0, i * 0.085);
+        tone(f * 2, 0.18, 'sine', 0.016, 0, i * 0.085);
+      });
+    },
+    victory() {
+      [523, 659, 784, 1046, 1318].forEach((f, i) => {
+        tone(f, 0.6, 'triangle', 0.075, 0, i * 0.14, musicBus);
+        tone(f / 2, 0.6, 'sine', 0.05, 0, i * 0.14, musicBus);
+      });
+      tone(1568, 1.1, 'sine', 0.05, 0, 0.75, musicBus);
+      noise(0.7, 0.025, 8000, 2, 'highpass', 0.4);
+    },
+    defeat() {
+      [392, 370, 349, 311].forEach((f, i) => {
+        tone(f, 0.7, 'sawtooth', 0.05, f * 0.94, i * 0.26, musicBus);
+        tone(f / 2, 0.7, 'sine', 0.07, f * 0.47, i * 0.26, musicBus);
+      });
+      thump(49, 1.6, 0.3, 0.1);
+      noise(1.2, 0.12, 300, 0.5, 'lowpass', 0, 55);
     }
   };
 })();
@@ -3307,7 +3510,7 @@ function killEnemy(e, reward) {
     state.credits += e.def.reward;
     state.creditsEarned += e.def.reward;
     state.kills++;
-    if (!e.def.boss) Audio.death();
+    if (!e.def.boss) Audio.death(e.kind);
   }
   if (e.def.boss) {
     hideBossBar();
@@ -3349,7 +3552,7 @@ function reachCore(e) {
   }
   state.coreHp = Math.max(0, state.coreHp - e.def.coreDamage);
   flashDamage();
-  Audio.coreHit();
+  Audio.coreHit(e.def.coreDamage, e.def.boss);
   spawnExplosion(coreGroup.position, e.def.boss ? 2.2 : e.kind === 'tank' ? 1.35 : 0.95,
     fxMats.red, 0xff2d55);
   addShake(e.def.boss ? 0.5 : Math.min(0.3, 0.08 + e.def.coreDamage * 0.009), 0.45);
@@ -3531,6 +3734,7 @@ function startWave() {
   wave.bossPending = !!data.boss;
   showBanner('WAVE ' + wave.index + '/' + WAVES_PER_LEVEL, wave.queue.length + ' HOSTILES INBOUND', false);
   Audio.waveStart();
+  Audio.setWaveActive(true);
   syncUI();
 }
 
@@ -3571,6 +3775,7 @@ function updateWave(dt) {
   }
   if (wave.queue.length === 0 && enemies.length === 0) {
     wave.active = false;
+    Audio.setWaveActive(false);
     state.wavesCleared = wave.index;
     if (wave.index >= WAVES_PER_LEVEL) {
       winGame();
@@ -4241,7 +4446,7 @@ function winGame() {
   }
   fillEndStats();
   el.endScreen.classList.remove('hidden');
-  Audio.waveClear();
+  Audio.victory();
   syncUI();
 }
 
@@ -4262,6 +4467,7 @@ function loseGame() {
   el.restartBtn.textContent = 'RETRY LEVEL';
   fillEndStats();
   el.endScreen.classList.remove('hidden');
+  Audio.defeat();
   syncUI();
 }
 
@@ -4351,8 +4557,9 @@ function update(dt) {
   if (bossEnemy && bossEnemy.alive) {
     bossPulseTimer -= dt;
     if (bossPulseTimer <= 0) {
-      bossPulseTimer = 1.8;
-      Audio.bossPulse();
+      const hpFrac = Math.max(0, bossEnemy.hp / bossEnemy.maxHp);
+      bossPulseTimer = 0.85 + hpFrac * 0.95;
+      Audio.bossPulse(1 - hpFrac);
       spawnPulse(bossEnemy.mesh.position, 2.3, 0xff2d7a);
     }
   } else {
