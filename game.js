@@ -1699,20 +1699,25 @@ const fxMats = {
   green: new THREE.MeshBasicMaterial({ color: 0x9dff8a }),
   white: new THREE.MeshBasicMaterial({ color: 0xffffff }),
   orange: new THREE.MeshBasicMaterial({ color: 0xffa53d }),
-  shield: new THREE.MeshBasicMaterial({ color: 0x8dff9e })
+  shield: new THREE.MeshBasicMaterial({ color: 0x8dff9e }),
+  violet: new THREE.MeshBasicMaterial({ color: 0xc07bff }),
+  pink: new THREE.MeshBasicMaterial({ color: 0xff3d9a }),
+  debris: new THREE.MeshBasicMaterial({ color: 0x8a6a4a })
 };
 
 const particles = [];
-const MAX_PARTICLES = 200;
+const MAX_PARTICLES = 420; /* phase 16: pooled headroom for richer explosions */
 for (let i = 0; i < MAX_PARTICLES; i++) {
   const mesh = new THREE.Mesh(particleGeo, fxMats.hot);
   mesh.visible = false;
   scene.add(mesh);
-  particles.push({ mesh, vel: new THREE.Vector3(), life: 0, maxLife: 1, grav: 1 });
+  particles.push({ mesh, vel: new THREE.Vector3(), life: 0, maxLife: 1, grav: 1, size: 1, spinX: 7, spinY: 5 });
 }
 let particleCursor = 0;
 
-function spawnParticles(pos, count, mat, power = 1, gravity = 1) {
+function spawnParticles(pos, count, mat, power = 1, gravity = 1, opts = {}) {
+  const lifeMul = opts.lifeMul || 1;
+  const up = opts.up != null ? opts.up : 1;
   for (let i = 0; i < count; i++) {
     const p = particles[particleCursor];
     particleCursor = (particleCursor + 1) % MAX_PARTICLES;
@@ -1720,12 +1725,21 @@ function spawnParticles(pos, count, mat, power = 1, gravity = 1) {
     p.mesh.position.copy(pos);
     const a = Math.random() * Math.PI * 2;
     const s = 0.5 + Math.random();
-    p.vel.set(Math.cos(a) * s * power, (0.8 + Math.random() * 1.8) * power, Math.sin(a) * s * power);
-    p.life = p.maxLife = 0.3 + Math.random() * 0.35;
+    p.vel.set(Math.cos(a) * s * power, (0.8 + Math.random() * 1.8) * power * up, Math.sin(a) * s * power);
+    p.life = p.maxLife = (0.3 + Math.random() * 0.35) * lifeMul;
     p.grav = gravity;
-    p.mesh.scale.setScalar(1);
+    p.size = (opts.size || 1) * (0.7 + Math.random() * 0.7);
+    p.spinX = 4 + Math.random() * 9;
+    p.spinY = 3 + Math.random() * 8;
+    p.mesh.rotation.set(Math.random() * 3, Math.random() * 3, 0);
+    p.mesh.scale.setScalar(p.size);
     p.mesh.visible = true;
   }
+}
+
+/* phase 16: hit sparks — short, small, mostly horizontal */
+function spawnHitSparks(pos, mat, count = 5) {
+  spawnParticles(pos, count, mat, 1.15, 1.15, { lifeMul: 0.5, size: 0.55, up: 0.35 });
 }
 
 /* tracers */
@@ -1761,7 +1775,7 @@ function spawnTracer(from, to, mat, life = 0.075) {
 /* expanding rings (frost pulses / splash) */
 const pulseGeo = new THREE.RingGeometry(0.9, 1, 48);
 const pulses = [];
-const MAX_PULSES = 10;
+const MAX_PULSES = 18;
 for (let i = 0; i < MAX_PULSES; i++) {
   const mesh = new THREE.Mesh(pulseGeo, new THREE.MeshBasicMaterial({
     color: 0x9be9ff, transparent: true, opacity: 0, side: THREE.DoubleSide, depthWrite: false
@@ -1770,20 +1784,165 @@ for (let i = 0; i < MAX_PULSES; i++) {
   mesh.position.y = 0.16;
   mesh.visible = false;
   scene.add(mesh);
-  pulses.push({ mesh, life: 0, maxLife: 0.45, radius: 1 });
+  pulses.push({ mesh, life: 0, maxLife: 0.45, radius: 1, maxOpacity: 0.55, from: 0.8 });
 }
 let pulseCursor = 0;
 
-function spawnPulse(pos, radius, color) {
+function spawnPulse(pos, radius, color, opts = {}) {
   const p = pulses[pulseCursor];
   pulseCursor = (pulseCursor + 1) % MAX_PULSES;
-  p.mesh.position.set(pos.x, 0.18, pos.z);
-  p.mesh.scale.set(radius, radius, 1);
+  p.mesh.position.set(pos.x, opts.y != null ? opts.y : 0.18, pos.z);
+  p.maxLife = opts.life || 0.45;
+  p.from = opts.from != null ? opts.from : 0.8;
+  p.maxOpacity = opts.opacity != null ? opts.opacity : 0.55;
+  p.mesh.scale.set(radius * p.from, radius * p.from, 1);
   p.mesh.material.color.setHex(color);
-  p.mesh.material.opacity = 0.55;
+  p.mesh.material.opacity = p.maxOpacity;
   p.mesh.visible = true;
   p.life = p.maxLife;
   p.radius = radius;
+}
+
+/* phase 16: pooled additive flash spheres (muzzle + explosion cores) */
+const flashGeo = new THREE.SphereGeometry(1, 18, 12);
+const flashes = [];
+const MAX_FLASHES = 14;
+for (let i = 0; i < MAX_FLASHES; i++) {
+  const mesh = new THREE.Mesh(flashGeo, new THREE.MeshBasicMaterial({
+    color: 0xffffff, transparent: true, opacity: 0,
+    blending: THREE.AdditiveBlending, depthWrite: false
+  }));
+  mesh.visible = false;
+  scene.add(mesh);
+  flashes.push({ mesh, life: 0, maxLife: 0.15, radius: 1, maxOpacity: 0.8 });
+}
+let flashCursor = 0;
+
+function spawnFlash(pos, radius, color, life = 0.15, opacity = 0.8) {
+  const f = flashes[flashCursor];
+  flashCursor = (flashCursor + 1) % MAX_FLASHES;
+  f.mesh.position.copy(pos);
+  f.mesh.material.color.setHex(color);
+  f.mesh.material.opacity = opacity;
+  f.mesh.scale.setScalar(radius * 0.35);
+  f.mesh.visible = true;
+  f.life = f.maxLife = life;
+  f.radius = radius;
+  f.maxOpacity = opacity;
+}
+
+function updateFlashes(dt) {
+  for (const f of flashes) {
+    if (f.life <= 0) continue;
+    f.life -= dt;
+    if (f.life <= 0) { f.mesh.visible = false; f.mesh.material.opacity = 0; continue; }
+    const k = f.life / f.maxLife; /* 1 -> 0 */
+    f.mesh.scale.setScalar(f.radius * (0.35 + (1 - k) * 0.85));
+    f.mesh.material.opacity = f.maxOpacity * k * k;
+  }
+}
+
+/* phase 16: richer explosion — flash core, shockwave ring, sparks, debris.
+   scale ~1 normal enemy, 1.5 tank, 3+ boss. Pooled throughout. */
+const explosionPos = new THREE.Vector3();
+function spawnExplosion(pos, scale = 1, mat = fxMats.hot, ringColor = 0xffa53d) {
+  explosionPos.set(pos.x, Math.max(0.55, pos.y || 0.55), pos.z);
+  spawnFlash(explosionPos, 1.05 * scale, 0xfff3d6, 0.16 + 0.05 * scale, 0.85);
+  spawnFlash(explosionPos, 0.6 * scale, ringColor, 0.24 + 0.06 * scale, 0.6);
+  spawnPulse(pos, 1.7 * scale, ringColor, { life: 0.42, from: 0.22, opacity: 0.75 });
+  if (scale >= 1.4) {
+    spawnPulse(pos, 2.6 * scale, 0xffffff, { life: 0.6, from: 0.15, opacity: 0.4 });
+  }
+  spawnParticles(explosionPos, Math.round(13 * scale), mat, 1.7 * Math.sqrt(scale), 1,
+    { lifeMul: 1.25, size: 1.05 });
+  spawnParticles(explosionPos, Math.round(7 * scale), fxMats.white, 2.1 * Math.sqrt(scale), 0.55,
+    { lifeMul: 0.8, size: 0.6, up: 0.7 });
+  spawnParticles(explosionPos, Math.round(6 * scale), fxMats.debris, 1.25 * Math.sqrt(scale), 1.5,
+    { lifeMul: 1.9, size: 1.7, up: 1.25 });
+}
+
+/* phase 16: screen shake (boss death / core hit). Camera is otherwise fixed;
+   shake is a brief decaying offset and is disabled for reduced-motion users. */
+const REDUCED_MOTION = !!(window.matchMedia &&
+  window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+let shakeAmp = 0, shakeT = 0, shakeDur = 1;
+function addShake(amp, dur = 0.35) {
+  if (REDUCED_MOTION) return;
+  shakeAmp = Math.max(shakeAmp, amp);
+  shakeT = Math.max(shakeT, dur);
+  shakeDur = Math.max(shakeDur, dur);
+}
+function applyShake(dt) {
+  if (shakeT <= 0) return;
+  shakeT -= dt;
+  const k = Math.max(0, shakeT / shakeDur);
+  const a = shakeAmp * k * k;
+  camera.position.x += (Math.random() * 2 - 1) * a;
+  camera.position.y += (Math.random() * 2 - 1) * a * 0.55;
+  camera.position.z += (Math.random() * 2 - 1) * a * 0.35;
+  if (shakeT <= 0) { shakeAmp = 0; shakeDur = 1; }
+}
+
+/* phase 16: floating damage numbers — pooled DOM, throttled per enemy with
+   accumulation so many small hits read as one bigger number. */
+const dmgLayer = document.createElement('div');
+dmgLayer.id = 'dmgNumbers';
+hudEl.appendChild(dmgLayer);
+const dmgNumbers = [];
+const MAX_DMG_NUMBERS = 48;
+for (let i = 0; i < MAX_DMG_NUMBERS; i++) {
+  const node = document.createElement('div');
+  node.className = 'dmg-num';
+  node.style.display = 'none';
+  dmgLayer.appendChild(node);
+  dmgNumbers.push({ node, life: 0, maxLife: 0.85, pos: new THREE.Vector3(), vx: 0, big: false });
+}
+let dmgCursor = 0;
+const dmgProj = new THREE.Vector3();
+
+function spawnDamageNumber(worldPos, amount, cls = '', big = false) {
+  if (!(amount >= 0.5)) return;
+  const d = dmgNumbers[dmgCursor];
+  dmgCursor = (dmgCursor + 1) % MAX_DMG_NUMBERS;
+  d.pos.copy(worldPos);
+  d.pos.x += (Math.random() - 0.5) * 0.55;
+  d.pos.z += (Math.random() - 0.5) * 0.35;
+  d.vx = (Math.random() - 0.5) * 0.7;
+  d.life = d.maxLife = big ? 1.05 : 0.85;
+  d.big = big;
+  d.node.className = 'dmg-num' + (cls ? ' ' + cls : '') + (big ? ' big' : '');
+  d.node.textContent = String(Math.round(amount));
+  d.node.style.display = 'block';
+  d.node.style.opacity = '1';
+}
+
+function updateDamageNumbers(dt) {
+  const w = window.innerWidth, h = window.innerHeight;
+  /* flush accumulated damage whose throttle window has passed */
+  for (let i = 0; i < enemies.length; i++) {
+    const e = enemies[i];
+    if (e.alive && e.dmgAccum >= 0.5 &&
+        state.elapsed - (e.dmgNumAt || -9) >= (e.def.boss ? 0.14 : 0.24)) {
+      flushDamageNumber(e, false);
+    }
+  }
+  for (const d of dmgNumbers) {
+    if (d.life <= 0) continue;
+    d.life -= dt;
+    if (d.life <= 0) { d.node.style.display = 'none'; continue; }
+    d.pos.y += dt * (d.big ? 1.9 : 1.55);
+    d.pos.x += d.vx * dt;
+    dmgProj.copy(d.pos).project(camera);
+    if (dmgProj.z > 1 || dmgProj.z < -1) { d.node.style.display = 'none'; continue; }
+    const x = (dmgProj.x * 0.5 + 0.5) * w;
+    const y = (-dmgProj.y * 0.5 + 0.5) * h;
+    const age = d.maxLife - d.life;
+    const pop = d.big ? 1 + 0.4 * Math.max(0, 1 - age / 0.13) : 1 + 0.18 * Math.max(0, 1 - age / 0.1);
+    d.node.style.display = 'block';
+    d.node.style.transform =
+      `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -100%) scale(${pop.toFixed(3)})`;
+    d.node.style.opacity = d.life < 0.35 ? (d.life / 0.35).toFixed(2) : '1';
+  }
 }
 
 /* ============================ 8b. LOG / BUBBLES / INJECTION ============================ */
@@ -2621,10 +2780,31 @@ function pickTarget(tower) {
 const tmpMuzzle = new THREE.Vector3();
 const tmpTarget = new THREE.Vector3();
 
-function damageEnemy(e, amount) {
+const dmgPos = new THREE.Vector3();
+function flushDamageNumber(e, killing) {
+  const amount = e.dmgAccum || 0;
+  e.dmgAccum = 0;
+  e.dmgNumAt = state.elapsed;
+  if (amount < 0.5) return;
+  const boss = !!e.def.boss;
+  const crit = !boss && amount >= 45; /* visual only: heavy accumulated hit */
+  dmgPos.set(e.mesh.position.x, e.mesh.position.y + e.barY + 0.3, e.mesh.position.z);
+  spawnDamageNumber(dmgPos, amount,
+    boss ? 'boss' : crit ? 'crit' : (e.dmgSource || ''),
+    boss || crit || killing);
+}
+
+function damageEnemy(e, amount, source = 'sentry') {
   if (!e.alive) return;
   e.hp -= amount;
-  if (e.hp <= 0) killEnemy(e, true);
+  e.dmgAccum = (e.dmgAccum || 0) + amount;
+  e.dmgSource = source;
+  if (e.hp <= 0) {
+    flushDamageNumber(e, true);
+    killEnemy(e, true);
+  } else if (state.elapsed - (e.dmgNumAt || -9) >= (e.def.boss ? 0.14 : 0.24)) {
+    flushDamageNumber(e, false);
+  }
 }
 
 function towerFire(tower, target) {
@@ -2638,8 +2818,9 @@ function towerFire(tower, target) {
 
   if (def.splash > 0) {
     spawnTracer(tmpMuzzle, tmpTarget, tracerMats.orange, 0.11);
-    spawnParticles(tmpMuzzle, 3 + tower.level - 1, fxMats.orange, 0.6, 0.4);
-    spawnParticles(tmpTarget, 6, fxMats.orange, 1.3, 1);
+    spawnFlash(tmpMuzzle, 0.5, 0xffa53d, 0.09, 0.75);
+    spawnHitSparks(tmpMuzzle, fxMats.orange, 3 + tower.level - 1);
+    spawnExplosion(tmpTarget, 0.85, fxMats.orange, 0xffa53d);
     spawnPulse(tmpTarget, def.splash, 0xffa53d);
     for (let i = 0; i < enemies.length; i++) {
       const e = enemies[i];
@@ -2649,14 +2830,15 @@ function towerFire(tower, target) {
       const d = Math.hypot(dx, dz);
       if (d <= def.splash) {
         const falloff = 0.6 + 0.4 * (1 - d / def.splash);
-        damageEnemy(e, tower.damage * falloff);
+        damageEnemy(e, tower.damage * falloff, 'cannon');
       }
     }
   } else {
     spawnTracer(tmpMuzzle, tmpTarget, tracerMats.cyan, 0.06);
-    spawnParticles(tmpMuzzle, 2 + tower.level - 1, fxMats.cyan, 0.5 + (tower.level - 1) * 0.15, 0.4);
-    spawnParticles(tmpTarget, 3, fxMats.hot, 0.8, 1);
-    damageEnemy(target, tower.damage);
+    spawnFlash(tmpMuzzle, 0.3, 0x74efff, 0.06, 0.7);
+    spawnHitSparks(tmpMuzzle, fxMats.cyan, 2 + tower.level - 1);
+    spawnHitSparks(tmpTarget, fxMats.hot, 5);
+    damageEnemy(target, tower.damage, 'sentry');
     if (Math.random() > 0.5) Audio.hit();
   }
   Audio.shoot(tower.type);
@@ -2687,7 +2869,9 @@ function flipFire(tower, dt) {
   tower.recoil = 1;
   tower.muzzle.getWorldPosition(tmpMuzzle);
   spawnTracer(tmpMuzzle, coreAim, tracerMats.red, 0.12);
-  spawnParticles(coreAim, 4, fxMats.red, 0.9, 0.7);
+  spawnFlash(tmpMuzzle, 0.32, 0xff2d55, 0.07, 0.7);
+  spawnHitSparks(coreAim, fxMats.red, 6);
+  addShake(0.045, 0.16);
   spawnPulse(coreGroup.position, 1.3, 0xff2d55);
   state.coreHp = Math.max(0, state.coreHp - 1);
   flashDamage();
@@ -3097,6 +3281,9 @@ function spawnEnemy(kind, hpOverride) {
     injectWind: 0,
     injectTargets: [],
     alive: true,
+    dmgAccum: 0,
+    dmgNumAt: -9,
+    dmgSource: 'sentry',
     phase: Math.random() * Math.PI * 2,
     barEl,
     fill
@@ -3126,13 +3313,20 @@ function killEnemy(e, reward) {
     hideBossBar();
     addLog('\u2620 OVERLORD destroyed \u2014 +150 credits', 'good');
     showBanner('OVERLORD DOWN', '+150 CREDITS', false);
-    spawnParticles(e.mesh.position, 26, fxMats.red, 2.2, 0.8);
-    spawnParticles(e.mesh.position, 14, fxMats.white, 1.8, 0.5);
-    spawnPulse(e.mesh.position, 4.5, 0xff2d7a);
-    spawnPulse(e.mesh.position, 6.5, 0xffa53d);
+    spawnExplosion(e.mesh.position, 3.1, fxMats.violet, 0xff2d7a);
+    spawnExplosion(e.mesh.position, 1.9, fxMats.pink, 0xffa53d);
+    spawnParticles(e.mesh.position, 22, fxMats.white, 2.6, 0.45,
+      { lifeMul: 1.5, size: 0.8, up: 1.2 });
+    addShake(0.55, 0.65);
     Audio.bossDeath();
   } else {
-    spawnParticles(e.mesh.position, e.kind === 'tank' ? 12 : 7, fxMats[e.kind === 'sprinter' ? 'red' : 'hot'], 1.4, 1);
+    const boomScale = e.kind === 'tank' ? 1.55 : e.kind === 'spammer' ? 1.15 : 1;
+    const boomMat = e.kind === 'spammer' ? fxMats.green
+      : e.kind === 'sprinter' ? fxMats.pink : fxMats.hot;
+    const boomRing = e.kind === 'spammer' ? 0x8bff6a
+      : e.kind === 'sprinter' ? 0xff4fa0 : 0xffa53d;
+    spawnExplosion(e.mesh.position, boomScale, boomMat, boomRing);
+    if (e.kind === 'tank') addShake(0.12, 0.25);
   }
   scene.remove(e.mesh);
   e.barEl.remove();
@@ -3156,7 +3350,11 @@ function reachCore(e) {
   state.coreHp = Math.max(0, state.coreHp - e.def.coreDamage);
   flashDamage();
   Audio.coreHit();
-  spawnParticles(coreGroup.position, 10, fxMats.red, 1.2, 0.6);
+  spawnExplosion(coreGroup.position, e.def.boss ? 2.2 : e.kind === 'tank' ? 1.35 : 0.95,
+    fxMats.red, 0xff2d55);
+  addShake(e.def.boss ? 0.5 : Math.min(0.3, 0.08 + e.def.coreDamage * 0.009), 0.45);
+  dmgPos.set(coreGroup.position.x, 2.6, coreGroup.position.z);
+  spawnDamageNumber(dmgPos, e.def.coreDamage, 'core', e.def.boss || e.kind === 'tank');
   if (state.coreHp <= 0) loseGame();
 }
 
@@ -4181,9 +4379,9 @@ function update(dt) {
     if (p.life <= 0) { p.mesh.visible = false; continue; }
     p.vel.y -= 16 * p.grav * dt;
     p.mesh.position.addScaledVector(p.vel, dt);
-    p.mesh.rotation.x += dt * 7;
-    p.mesh.rotation.y += dt * 5;
-    p.mesh.scale.setScalar(0.3 + (p.life / p.maxLife) * 0.9);
+    p.mesh.rotation.x += dt * p.spinX;
+    p.mesh.rotation.y += dt * p.spinY;
+    p.mesh.scale.setScalar(p.size * (0.3 + (p.life / p.maxLife) * 0.9));
   }
 
   /* tracers */
@@ -4198,8 +4396,8 @@ function update(dt) {
     if (p.life <= 0) continue;
     p.life -= dt;
     const k = Math.max(0, p.life / p.maxLife);
-    p.mesh.material.opacity = k * 0.5;
-    const s = p.radius * (1.05 - k * 0.25);
+    p.mesh.material.opacity = k * p.maxOpacity;
+    const s = p.radius * (p.from + (1.05 - p.from) * (1 - k));
     p.mesh.scale.set(s, s, 1);
     if (p.life <= 0) {
       p.mesh.visible = false;
@@ -4259,10 +4457,13 @@ function animate() {
   updateGhost();
   updateEnemyBars();
   updateTowerBubbles(raw);
+  updateFlashes(raw);
+  updateDamageNumbers(raw);
 
   /* camera is fixed: mouse parallax made the skyline boxes appear to
      slide/sway against the board ("moving cardboard") */
   camera.position.copy(CAM_BASE);
+  applyShake(raw);
   camera.lookAt(0, 0, 1.2);
 
   /* timers */
