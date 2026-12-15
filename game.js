@@ -63,7 +63,10 @@ const ENEMY_TYPES = {
   tank:     { name: 'TANK',     hp: 345, speed: 1.35, reward: 16, coreDamage: 22, color: 0xff5b4a, barColor: '#ff5b4a' },
   spammer:  { name: 'SPAMMER',  hp: 120, speed: 2.2,  reward: 10, coreDamage: 12, color: 0x8bff6a, barColor: '#8bff6a' },
   overlord: {
-    name: 'OVERLORD', hp: 2200, speed: 0.9, reward: 150, coreDamage: 40,
+    /* HP is final (boss ignores wave HP scaling below): a strong clustered
+       build dealt ~846 damage in playtest, so 700 is killable with a margin
+       while a weak build still leaks it for 40 core damage. */
+    name: 'OVERLORD', hp: 700, speed: 0.9, reward: 150, coreDamage: 40,
     color: 0x6a2a8f, barColor: '#c07bff', boss: true,
     injectEvery: 3.5, injectRadius: 9, injectMax: 2, slowFactor: 0.5
   }
@@ -1180,6 +1183,16 @@ function createTower(type, col, row) {
     pulse: Math.random() * Math.PI * 2
   };
 
+  /* invisible cell-sized hit box: the visible tower is small and tall, so
+     clicks on its head would otherwise land on the cell behind it */
+  const hitBox = new THREE.Mesh(
+    new THREE.BoxGeometry(1.7, 1.9, 1.7),
+    new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false, colorWrite: false })
+  );
+  hitBox.position.y = 0.95;
+  vis.group.add(hitBox);
+
+  vis.group.userData.tower = tower;
   towers.push(tower);
   towerAt.set(col + ',' + row, tower);
   recomputeTower(tower);
@@ -1528,7 +1541,7 @@ function spawnEnemy(kind) {
   const hpMul = 1 + 0.2 * Math.max(0, wave.index - 1);
   const spMul = 1 + 0.035 * Math.max(0, wave.index - 1);
 
-  const maxHp = Math.round(def.hp * hpMul);
+  const maxHp = def.boss ? def.hp : Math.round(def.hp * hpMul);
   /* the boss ignores the per-wave speed ramp so it stays deliberately slow */
   const speedMul = def.boss ? 1 : spMul;
   const pos = new THREE.Vector3();
@@ -2148,6 +2161,20 @@ function updateHoverCell(clientX, clientY) {
   ndc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
   ndc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
   raycaster.setFromCamera(ndc, camera);
+  /* a tower's tall visual parallaxes away from its base cell at this camera
+     angle, so pick towers directly before falling back to the ground plane */
+  if (towers.length) {
+    const hits = raycaster.intersectObjects(towers.map((t) => t.mesh), true);
+    if (hits.length) {
+      let node = hits[0].object;
+      while (node && !node.userData.tower) node = node.parent;
+      if (node) {
+        state.hoverCol = node.userData.tower.col;
+        state.hoverRow = node.userData.tower.row;
+        return;
+      }
+    }
+  }
   if (!raycaster.ray.intersectPlane(groundPlane, hitPoint)) {
     state.hoverCol = -1;
     state.hoverRow = -1;
@@ -2163,7 +2190,7 @@ function updateGhost() {
 
   hoverMesh.visible = false;
 
-  if (!state.buildType || !inBounds || !state.running || state.paused || state.over) {
+  if (!state.buildType || !inBounds || !state.running || state.over) {
     Object.keys(ghosts).forEach((k) => { ghosts[k].group.visible = false; });
     return;
   }
@@ -2184,17 +2211,17 @@ function updateGhost() {
 }
 
 function handleClick(clientX, clientY) {
-  if (!state.running || state.over || state.paused) return;
+  if (!state.running || state.over) return;
   updateHoverCell(clientX, clientY);
   const col = state.hoverCol, row = state.hoverRow;
   if (col < 0 || row < 0 || col >= COLS || row >= ROWS) return;
 
-  if (state.buildType) {
+  const existing = towerAt.get(col + ',' + row);
+  if (state.buildType && !existing) {
     tryPlaceAt(col, row);
     return;
   }
 
-  const existing = towerAt.get(col + ',' + row);
   if (existing) {
     selectTower(existing);
     Audio.ui();
@@ -2322,6 +2349,15 @@ el.muteBtn.addEventListener('click', () => {
 
 /* keyboard */
 window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' || e.code === 'Escape') {
+    e.preventDefault();
+    clearBuild();
+    selectTower(null);
+    el.hint.classList.remove('show');
+    hintTimer = 0;
+    syncUI();
+    return;
+  }
   if (!state.running) return;
   if (e.code === 'Space') {
     e.preventDefault();
@@ -2340,9 +2376,6 @@ window.addEventListener('keydown', (e) => {
     Audio.init();
     Audio.toggleMute();
     syncUI();
-  } else if (e.key === 'Escape') {
-    clearBuild();
-    selectTower(null);
   } else if (e.key === 'Enter' && !wave.active && !state.over) {
     Audio.init();
     startWave();
