@@ -2589,108 +2589,239 @@ const bubbleTexture = (() => {
 
 const bubbleMaterial = new THREE.SpriteMaterial({ map: bubbleTexture, transparent: true, depthWrite: false });
 
+/* phase 14: enemy/boss redesign — distinct silhouettes matching tower quality.
+   Runner = amber quad-rotor drone, Sprinter = pink dart, Tank = red treaded
+   armor, Spammer = green broadcast drone (gyro ring + antenna + signal rings),
+   OVERLORD = menacing layered hull, giant eye, rotating rings, orbiting shards.
+   Sizes/speeds/balance untouched; anim parts returned for updateEnemies. */
 function createEnemyVisual(kind) {
   const def = ENEMY_TYPES[kind];
   const group = new THREE.Group();
   let bubble = null;
   let bubbleMat = null;
   const bodyMat = stdMat('en-' + kind, {
-    color: def.color, emissive: def.color, emissiveIntensity: 0.55,
-    roughness: 0.45, metalness: 0.35
+    color: kind === 'overlord' ? 0x9b4dcc : def.color,
+    emissive: kind === 'overlord' ? 0x7a2fa8 : def.color,
+    emissiveIntensity: kind === 'overlord' ? 0.85 : 0.72,
+    roughness: 0.42, metalness: 0.35, flatShading: true
   });
-  const darkMat = stdMat('en-dark-' + kind, { color: 0x151d27, roughness: 0.7, metalness: 0.5 });
-
+  const darkMat = stdMat('en-dark-' + kind, {
+    color: 0x33445a, emissive: def.color, emissiveIntensity: 0.2,
+    roughness: 0.6, metalness: 0.55, flatShading: true
+  });
+  const glowMat = stdMat('en-glow-' + kind, {
+    color: 0xffffff, emissive: def.color, emissiveIntensity: 2.2, roughness: 0.25
+  });
+  const anim = { rotors: [], rings: [], shards: null, signal: [], eyeMat: null, castScale: [] };
   let barY = 1.6;
 
+  const add = (parent, geoObj, mat, x, y, z, rx, ry, rz) => {
+    const m = new THREE.Mesh(geoObj, mat);
+    m.position.set(x || 0, y || 0, z || 0);
+    if (rx) m.rotation.x = rx;
+    if (ry) m.rotation.y = ry;
+    if (rz) m.rotation.z = rz;
+    parent.add(m);
+    return m;
+  };
+  /* soft colored ground glow so each enemy reads on the dark path */
+  const glowDisc = (r, op) => {
+    const d = new THREE.Mesh(
+      geo('en-disc-' + r, () => new THREE.CircleGeometry(r, 24)),
+      stdMat('en-discmat-' + kind, {
+        color: def.color, emissive: def.color, emissiveIntensity: 1.1,
+        transparent: true, opacity: op, depthWrite: false
+      })
+    );
+    d.rotation.x = -Math.PI / 2;
+    d.position.y = 0.05;
+    d.userData.noShadow = true;
+    group.add(d);
+    return d;
+  };
+
   if (kind === 'runner') {
-    const body = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.7, 0.92), bodyMat);
-    body.position.y = 0.48;
-    group.add(body);
-    const visor = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.16, 0.1), stdMat('en-visor', { color: 0xffffff, emissive: 0xffffff, emissiveIntensity: 1.4 }));
-    visor.position.set(0, 0.6, 0.47);
-    group.add(visor);
-    const spike = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.4, 4), darkMat);
-    spike.position.y = 1.02;
-    group.add(spike);
-    barY = 1.6;
+    /* amber quad-rotor drone */
+    glowDisc(0.62, 0.3);
+    const hull = add(group, geo('en-run-hull', () => new THREE.CylinderGeometry(0.38, 0.52, 0.5, 6)), bodyMat, 0, 0.62, 0);
+    hull.scale.z = 1.35;
+    add(group, geo('en-run-top', () => new THREE.CylinderGeometry(0.16, 0.26, 0.2, 6)), darkMat, 0, 0.92, -0.05);
+    /* visor eye strip, front (+z is travel direction) */
+    add(group, geo('en-run-visor', () => new THREE.BoxGeometry(0.42, 0.13, 0.08)), glowMat, 0, 0.68, 0.42);
+    add(group, geo('en-run-eye', () => new THREE.SphereGeometry(0.09, 10, 8)),
+      stdMat('en-eye-white', { color: 0xffffff, emissive: 0xffffff, emissiveIntensity: 2.4 }), 0, 0.68, 0.48);
+    /* 4 rotor arms + spinning blades */
+    const armGeo = geo('en-run-arm', () => new THREE.BoxGeometry(0.5, 0.07, 0.11));
+    const bladeGeo = geo('en-run-blade', () => new THREE.BoxGeometry(0.52, 0.03, 0.09));
+    const hubGeo = geo('en-run-hub', () => new THREE.CylinderGeometry(0.07, 0.07, 0.12, 8));
+    for (const [sx, sz] of [[-1, 1], [1, 1], [-1, -1], [1, -1]]) {
+      const arm = add(group, armGeo, darkMat, sx * 0.42, 0.78, sz * 0.34);
+      arm.rotation.y = Math.atan2(sz * 0.34, sx * 0.42) * -1 + (sx * sz > 0 ? 0 : 0);
+      arm.rotation.y = -Math.atan2(sz, sx);
+      add(group, hubGeo, bodyMat, sx * 0.58, 0.82, sz * 0.46);
+      const rotor = new THREE.Group();
+      rotor.position.set(sx * 0.58, 0.9, sz * 0.46);
+      const disc = add(rotor, geo('en-run-disc', () => new THREE.CircleGeometry(0.3, 18)),
+        stdMat('en-run-discmat', { color: def.color, emissive: def.color, emissiveIntensity: 1.2, transparent: true, opacity: 0.32, side: THREE.DoubleSide, depthWrite: false }), 0, 0, 0, -Math.PI / 2);
+      disc.userData.noShadow = true;
+      add(rotor, bladeGeo, glowMat, 0, 0, 0);
+      add(rotor, bladeGeo, darkMat, 0, 0, 0, 0, Math.PI / 2, 0);
+      group.add(rotor);
+      anim.rotors.push(rotor);
+    }
+    /* rear thruster glow */
+    add(group, geo('en-run-thrust', () => new THREE.ConeGeometry(0.13, 0.34, 8)), glowMat, 0, 0.58, -0.55, -Math.PI / 2);
+    add(group, geo('en-run-fin', () => new THREE.BoxGeometry(0.05, 0.3, 0.34)), darkMat, 0, 0.95, -0.38, -0.35);
+    barY = 1.75;
   } else if (kind === 'sprinter') {
-    const body = new THREE.Mesh(new THREE.ConeGeometry(0.44, 1.1, 4), bodyMat);
-    body.rotation.x = Math.PI / 2;
-    body.position.y = 0.52;
-    group.add(body);
-    const tail = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 0.6), darkMat);
-    tail.position.set(0, 0.52, -0.7);
-    group.add(tail);
-    barY = 1.5;
+    /* pink sleek dart */
+    glowDisc(0.5, 0.3);
+    const body = add(group, geo('en-spr-body', () => new THREE.ConeGeometry(0.34, 1.5, 6)), bodyMat, 0, 0.58, 0.1, Math.PI / 2);
+    body.scale.y = 1; body.scale.x = 0.82;
+    add(group, geo('en-spr-core', () => new THREE.OctahedronGeometry(0.24, 0)), darkMat, 0, 0.58, -0.32);
+    /* glowing spine stripe */
+    add(group, geo('en-spr-spine', () => new THREE.BoxGeometry(0.09, 0.07, 1.05)), glowMat, 0, 0.8, 0.02, 0.1);
+    add(group, geo('en-spr-eye', () => new THREE.SphereGeometry(0.1, 10, 8)),
+      stdMat('en-eye-white', { color: 0xffffff, emissive: 0xffffff, emissiveIntensity: 2.4 }), 0, 0.62, 0.62);
+    /* swept fins */
+    const finGeo = geo('en-spr-fin', () => new THREE.BoxGeometry(0.62, 0.05, 0.34));
+    const finL = add(group, finGeo, darkMat, -0.42, 0.55, -0.42); finL.rotation.y = 0.55; finL.rotation.z = 0.18;
+    const finR = add(group, finGeo, darkMat, 0.42, 0.55, -0.42); finR.rotation.y = -0.55; finR.rotation.z = -0.18;
+    add(group, finGeo, bodyMat, 0, 0.82, -0.45, 0, 0, Math.PI / 2).scale.set(0.55, 1, 1);
+    /* tail thruster */
+    add(group, geo('en-spr-thrust', () => new THREE.ConeGeometry(0.15, 0.42, 8)), glowMat, 0, 0.58, -0.72, -Math.PI / 2);
+    barY = 1.55;
   } else if (kind === 'tank') {
-    const body = new THREE.Mesh(new THREE.BoxGeometry(1.35, 0.95, 1.6), bodyMat);
-    body.position.y = 0.62;
-    group.add(body);
-    const plate = new THREE.Mesh(new THREE.BoxGeometry(1.55, 0.24, 0.5), darkMat);
-    plate.position.set(0, 0.95, 0.4);
-    group.add(plate);
-    const eyeL = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.14, 0.1), stdMat('en-eye', { color: 0xffe0a0, emissive: 0xff8a3d, emissiveIntensity: 1.6 }));
-    eyeL.position.set(-0.34, 0.68, 0.81);
-    group.add(eyeL);
-    const eyeR = eyeL.clone();
-    eyeR.position.x = 0.34;
-    group.add(eyeR);
-    barY = 1.95;
+    /* red heavy treaded armor */
+    glowDisc(0.95, 0.26);
+    /* treads + wheels */
+    const treadGeo = geo('en-tank-tread', () => new THREE.BoxGeometry(0.34, 0.52, 1.7));
+    const wheelGeo = geo('en-tank-wheel', () => new THREE.CylinderGeometry(0.19, 0.19, 0.38, 10));
+    for (const sx of [-1, 1]) {
+      add(group, treadGeo, darkMat, sx * 0.62, 0.3, 0);
+      for (let i = 0; i < 3; i++) {
+        add(group, wheelGeo, bodyMat, sx * 0.62, 0.26, -0.55 + i * 0.55, 0, 0, Math.PI / 2);
+      }
+      add(group, geo('en-tank-skirt', () => new THREE.BoxGeometry(0.1, 0.3, 1.5)), bodyMat, sx * 0.82, 0.52, 0);
+    }
+    /* hull + sloped front plate */
+    add(group, geo('en-tank-hull', () => new THREE.BoxGeometry(1.15, 0.62, 1.5)), bodyMat, 0, 0.78, -0.05);
+    add(group, geo('en-tank-plate', () => new THREE.BoxGeometry(1.3, 0.72, 0.16)), darkMat, 0, 0.72, 0.78, -0.32);
+    add(group, geo('en-tank-stripe', () => new THREE.BoxGeometry(1.32, 0.1, 0.05)), glowMat, 0, 0.98, 0.86, -0.32);
+    /* turret block + twin eyes */
+    add(group, geo('en-tank-turret', () => new THREE.CylinderGeometry(0.42, 0.52, 0.4, 6)), darkMat, 0, 1.28, -0.18);
+    add(group, geo('en-tank-crown', () => new THREE.BoxGeometry(0.5, 0.14, 0.5)), bodyMat, 0, 1.54, -0.18);
+    const eyeGeo = geo('en-tank-eye', () => new THREE.BoxGeometry(0.2, 0.13, 0.08));
+    add(group, eyeGeo, glowMat, -0.3, 0.92, 0.72);
+    add(group, eyeGeo, glowMat, 0.3, 0.92, 0.72);
+    /* exhaust stacks */
+    const stackGeo = geo('en-tank-stack', () => new THREE.CylinderGeometry(0.09, 0.11, 0.5, 8));
+    add(group, stackGeo, darkMat, -0.42, 1.25, -0.68);
+    add(group, stackGeo, darkMat, 0.42, 1.25, -0.68);
+    add(group, geo('en-tank-tip', () => new THREE.SphereGeometry(0.08, 8, 6)), glowMat, -0.42, 1.52, -0.68);
+    add(group, geo('en-tank-tip', () => new THREE.SphereGeometry(0.08, 8, 6)), glowMat, 0.42, 1.52, -0.68);
+    barY = 2.15;
   } else if (kind === 'overlord') {
-    /* boss: heavy hexagonal hull, crown spikes, emissive core */
-    const coreMat = new THREE.MeshStandardMaterial({
-      color: 0xff7ad0, emissive: 0xff2d7a, emissiveIntensity: 2.6, roughness: 0.25, metalness: 0.2
+    /* menacing layered hull, giant eye, rotating rings, orbiting shards */
+    glowDisc(1.9, 0.34);
+    const eyeMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff, emissive: 0xff2d7a, emissiveIntensity: 2.2, roughness: 0.2
     });
-    const hull = new THREE.Mesh(new THREE.CylinderGeometry(1.5, 1.75, 1.35, 6), bodyMat);
-    hull.position.y = 0.95;
-    group.add(hull);
-
-    const crown = new THREE.Mesh(new THREE.TorusGeometry(1.35, 0.11, 5, 20), coreMat);
-    crown.rotation.x = -Math.PI / 2;
-    crown.position.y = 1.62;
-    group.add(crown);
-
-    const core = new THREE.Mesh(new THREE.IcosahedronGeometry(0.52, 0), coreMat);
-    core.position.set(0, 1.15, 1.35);
-    group.add(core);
-
-    const spikeGeo = new THREE.ConeGeometry(0.19, 0.9, 4);
+    anim.eyeMat = eyeMat;
+    const coreMat = stdMat('en-boss-core', {
+      color: 0xff7ad0, emissive: 0xff2d7a, emissiveIntensity: 2.4, roughness: 0.25, flatShading: true
+    });
+    /* lower skirt + main hex hull + upper tier */
+    add(group, geo('en-boss-skirt', () => new THREE.CylinderGeometry(1.85, 2.05, 0.5, 6)), darkMat, 0, 0.42, 0);
+    add(group, geo('en-boss-hull', () => new THREE.CylinderGeometry(1.45, 1.8, 1.25, 6)), bodyMat, 0, 1.15, 0);
+    add(group, geo('en-boss-tier', () => new THREE.CylinderGeometry(0.95, 1.3, 0.7, 6)), bodyMat, 0, 2.05, 0);
+    /* armor plates around hull with glow seams */
+    const plateGeo = geo('en-boss-plate', () => new THREE.BoxGeometry(0.95, 0.95, 0.16));
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2 + Math.PI / 6;
+      const p = add(group, plateGeo, i % 2 ? darkMat : bodyMat,
+        Math.sin(a) * 1.62, 1.12, Math.cos(a) * 1.62);
+      p.rotation.y = a;
+      p.rotation.x = -0.12;
+    }
+    add(group, geo('en-boss-seam', () => new THREE.TorusGeometry(1.72, 0.045, 6, 6)), coreMat, 0, 0.68, 0, Math.PI / 2)
+      .rotation.z = Math.PI / 6;
+    /* giant front eye: socket, iris, pupil */
+    add(group, geo('en-boss-socket', () => new THREE.TorusGeometry(0.55, 0.16, 8, 20)), darkMat, 0, 1.45, 1.52);
+    const eye = add(group, geo('en-boss-eye', () => new THREE.SphereGeometry(0.5, 18, 14)), eyeMat, 0, 1.45, 1.55);
+    eye.scale.z = 0.62;
+    add(group, geo('en-boss-pupil', () => new THREE.SphereGeometry(0.2, 12, 10)),
+      stdMat('en-boss-pupilmat', { color: 0x14060f, roughness: 0.3 }), 0, 1.45, 1.82).scale.z = 0.5;
+    anim.castScale.push(eye);
+    /* crown spikes */
+    const spikeGeo = geo('en-boss-spike', () => new THREE.ConeGeometry(0.2, 1.15, 4));
     for (let i = 0; i < 6; i++) {
       const a = (i / 6) * Math.PI * 2;
-      const spike = new THREE.Mesh(spikeGeo, darkMat);
-      spike.position.set(Math.cos(a) * 1.1, 1.95, Math.sin(a) * 1.1);
-      spike.rotation.z = Math.cos(a) * 0.28;
-      spike.rotation.x = -Math.sin(a) * 0.28;
-      group.add(spike);
+      const s = add(group, spikeGeo, i % 2 ? coreMat : darkMat,
+        Math.cos(a) * 1.05, 2.75, Math.sin(a) * 1.05);
+      s.rotation.z = Math.cos(a) * 0.32;
+      s.rotation.x = -Math.sin(a) * 0.32;
     }
-
-    const pauldronL = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.6, 0.8), darkMat);
-    pauldronL.position.set(-1.6, 1.1, 0);
-    group.add(pauldronL);
-    const pauldronR = pauldronL.clone();
-    pauldronR.position.x = 1.6;
-    group.add(pauldronR);
-    barY = 3.7;
+    add(group, geo('en-boss-gem', () => new THREE.OctahedronGeometry(0.42, 0)), coreMat, 0, 2.9, 0).scale.y = 1.5;
+    /* pauldrons with spikes */
+    for (const sx of [-1, 1]) {
+      add(group, geo('en-boss-pauldron', () => new THREE.BoxGeometry(0.6, 0.85, 1.0)), darkMat, sx * 1.85, 1.35, 0);
+      add(group, geo('en-boss-pspike', () => new THREE.ConeGeometry(0.16, 0.8, 4)), coreMat, sx * 1.85, 2.1, 0.25, 0, 0, sx * -0.3);
+      add(group, geo('en-boss-pglow', () => new THREE.BoxGeometry(0.64, 0.1, 0.7)), coreMat, sx * 1.85, 1.02, 0);
+    }
+    /* two counter-rotating tilted rings */
+    const ring1 = add(group, geo('en-boss-ring1', () => new THREE.TorusGeometry(2.15, 0.07, 6, 40)), coreMat, 0, 1.7, 0, Math.PI / 2.25);
+    const ring2 = add(group, geo('en-boss-ring2', () => new THREE.TorusGeometry(2.4, 0.05, 6, 40)), glowMat, 0, 1.55, 0, Math.PI / 1.8, 0, 0.5);
+    anim.rings.push({ obj: ring1, speed: 0.7 }, { obj: ring2, speed: -0.5 });
+    /* orbiting shards */
+    const shards = new THREE.Group();
+    shards.position.y = 1.9;
+    const shardGeo = geo('en-boss-shard', () => new THREE.OctahedronGeometry(0.22, 0));
+    for (let i = 0; i < 5; i++) {
+      const a = (i / 5) * Math.PI * 2;
+      add(shards, shardGeo, i % 2 ? coreMat : bodyMat, Math.cos(a) * 2.3, Math.sin(a * 2) * 0.35, Math.sin(a) * 2.3)
+        .scale.y = 1.8;
+    }
+    group.add(shards);
+    anim.shards = shards;
+    barY = 4.1;
   } else {
-    /* spammer: hovering drone with chat bubble */
-    const body = new THREE.Mesh(new THREE.OctahedronGeometry(0.56, 0), bodyMat);
-    body.position.y = 0.75;
-    group.add(body);
-    const collar = new THREE.Mesh(new THREE.TorusGeometry(0.62, 0.055, 5, 14), darkMat);
-    collar.rotation.x = Math.PI / 2;
-    collar.position.y = 0.75;
-    group.add(collar);
-    /* per-spammer material so its wind-up can tint and pulse independently */
+    /* spammer: broadcast drone — gyro ring, antenna dish, signal rings */
+    glowDisc(0.62, 0.3);
+    const core = add(group, geo('en-spam-core', () => new THREE.OctahedronGeometry(0.5, 0)), bodyMat, 0, 0.85, 0);
+    core.scale.y = 1.25;
+    add(group, geo('en-spam-eye', () => new THREE.SphereGeometry(0.16, 12, 10)), glowMat, 0, 0.9, 0.42);
+    const gyro = add(group, geo('en-spam-gyro', () => new THREE.TorusGeometry(0.68, 0.06, 6, 24)), darkMat, 0, 0.85, 0, Math.PI / 2);
+    const gyro2 = add(group, geo('en-spam-gyro2', () => new THREE.TorusGeometry(0.78, 0.04, 6, 24)), glowMat, 0, 0.85, 0, Math.PI / 2.6, 0, 0.4);
+    anim.rings.push({ obj: gyro, speed: 1.6 }, { obj: gyro2, speed: -1.1 });
+    /* antenna mast + dish + tip */
+    add(group, geo('en-spam-mast', () => new THREE.CylinderGeometry(0.035, 0.05, 0.85, 6)), darkMat, 0, 1.75, -0.1);
+    add(group, geo('en-spam-dish', () => new THREE.ConeGeometry(0.34, 0.22, 12, 1, true)), bodyMat, 0.22, 1.95, -0.1, 0, 0, -1.0);
+    const tip = add(group, geo('en-spam-tip', () => new THREE.SphereGeometry(0.11, 10, 8)), glowMat, 0, 2.22, -0.1);
+    anim.castScale.push(tip);
+    /* expanding signal rings (per-enemy material for fade) */
+    for (let i = 0; i < 3; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: def.color, transparent: true, opacity: 0.4,
+        side: THREE.DoubleSide, depthWrite: false
+      });
+      const ring = new THREE.Mesh(geo('en-spam-signal', () => new THREE.TorusGeometry(0.5, 0.028, 6, 28)), mat);
+      ring.rotation.x = Math.PI / 2;
+      ring.position.y = 1.55;
+      ring.userData.noShadow = true;
+      group.add(ring);
+      anim.signal.push({ mesh: ring, mat, off: i / 3 });
+    }
     bubbleMat = bubbleMaterial.clone();
     bubble = new THREE.Sprite(bubbleMat);
     bubble.scale.set(1.15, 1.15, 1);
-    bubble.position.set(0.35, 1.85, 0);
+    bubble.position.set(0.45, 2.15, 0);
     group.add(bubble);
-    barY = 2.35;
+    barY = 2.75;
   }
 
-  group.traverse((o) => { if (o.isMesh) o.castShadow = true; });
-  return { group, barY, bubble, bubbleMat };
+  group.traverse((o) => { if (o.isMesh && !o.userData.noShadow) o.castShadow = true; });
+  return { group, barY, bubble, bubbleMat, anim };
 }
 
 /* hpOverride (phase 5): used by the wave-12 finale OVERLORD for its explicit 1400 HP */
@@ -2710,7 +2841,7 @@ function spawnEnemy(kind, hpOverride) {
   scene.add(vis.group);
 
   const barEl = document.createElement('div');
-  barEl.className = 'ebar';
+  barEl.className = 'ebar' + (def.boss ? ' ebar-xl' : kind === 'tank' ? ' ebar-lg' : '');
   const fill = document.createElement('div');
   fill.className = 'ebar-fill';
   fill.style.background = def.barColor;
@@ -2724,6 +2855,7 @@ function spawnEnemy(kind, hpOverride) {
     barY: vis.barY,
     bubble: vis.bubble,
     bubbleMat: vis.bubbleMat,
+    anim: vis.anim,
     hp: maxHp,
     maxHp,
     baseSpeed: def.speed,
@@ -2834,6 +2966,38 @@ function updateEnemies(dt) {
       e.mesh.rotation.z = Math.sin(state.elapsed * 3 + e.phase) * 0.12;
     } else if (e.def.boss) {
       e.mesh.scale.setScalar(1 + Math.sin(state.elapsed * 3.2 + e.phase) * 0.025);
+    }
+    /* phase 14: per-enemy part animation (rotors, rings, shards, signal) */
+    if (e.anim) {
+      const t = state.elapsed;
+      const cast = e.injectWind > 0;
+      for (let r = 0; r < e.anim.rotors.length; r++) e.anim.rotors[r].rotation.y = t * 28 + r;
+      for (let r = 0; r < e.anim.rings.length; r++) {
+        const ring = e.anim.rings[r];
+        ring.obj.rotation.z = t * ring.speed * (cast ? 3.2 : 1) + e.phase;
+      }
+      if (e.anim.shards) {
+        e.anim.shards.rotation.y = t * (cast ? 1.6 : 0.55) + e.phase;
+        e.anim.shards.position.y = 1.9 + Math.sin(t * 2 + e.phase) * 0.12;
+      }
+      for (let r = 0; r < e.anim.signal.length; r++) {
+        const sig = e.anim.signal[r];
+        const k = ((t * (cast ? 1.5 : 0.55) + sig.off + e.phase) % 1);
+        const sc = 0.6 + k * (cast ? 3.4 : 2.0);
+        sig.mesh.scale.set(sc, sc, 1);
+        sig.mat.opacity = (1 - k) * (cast ? 0.85 : 0.42);
+        sig.mat.color.setHex(cast ? 0xff2d55 : e.def.color);
+      }
+      if (e.anim.eyeMat) {
+        e.anim.eyeMat.emissiveIntensity = cast
+          ? 3.6 + Math.sin(t * 24) * 1.2
+          : 2.0 + Math.sin(t * 3 + e.phase) * 0.45;
+      }
+      for (let r = 0; r < e.anim.castScale.length; r++) {
+        const base = e.def.boss ? 1 : 1;
+        e.anim.castScale[r].scale.setScalar(cast ? base * (1.22 + Math.sin(t * 24) * 0.1) : base);
+        if (e.def.boss) e.anim.castScale[r].scale.z = (cast ? 0.76 : 0.62);
+      }
     }
     if (e.def.injectEvery || e.kind === 'spammer') updateSpammerInjection(e, dt);
   }
