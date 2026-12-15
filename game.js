@@ -186,10 +186,10 @@ const COMPROMISE_LABEL = {
 /* Phase 7: 4-level campaign. Each level has 3 waves; wave 3 is always the
    OVERLORD boss wave with escorts. Boss HP is an explicit per-boss override
    (state.hp) so it never takes wave/level HP scaling. Trash enemies scale with
-   level.hpMul (L1 x1.0, L2 x1.25, L3 x1.5, L4 x1.8) AND the per-wave ramp
+   level.hpMul (L1 x1.0, L2 x1.25, L3 x1.5, L4 x1.65) AND the per-wave ramp
    within the level (wave 1 x1.0, wave 2 x1.2, wave 3 x1.4).
    L1 wave 2 gets the first Spammer so the injection twist shows up early.
-   Starting credits per level: 320 / 380 / 440 / 520 (towers reset each level). */
+   Starting credits per level: 320 / 380 / 440 / 640 (towers reset each level). */
 const LEVELS = {
   1: {
     id: 1, name: 'SERPENTINE', mapId: 1, startCredits: 320,
@@ -234,15 +234,15 @@ const LEVELS = {
     ]
   },
   4: {
-    id: 4, name: 'CROSSFIRE', mapId: 4, startCredits: 520,
-    hpMul: 1.8, bossHp: 1400,
-    tagline: 'Zigzag cross · corner core',
+    id: 4, name: 'CROSSFIRE', mapId: 4, startCredits: 640,
+    hpMul: 1.65, bossHp: 1400,
+    tagline: 'Zigzag cross · build two clusters',
     waves: [
-      { interval: 0.78, groups: [['runner', 11], ['sprinter', 8], ['spammer', 2], ['tank', 1]] },
-      { interval: 0.66, groups: [['runner', 12], ['sprinter', 10], ['tank', 3], ['spammer', 3]] },
+      { interval: 0.78, groups: [['runner', 11], ['sprinter', 8], ['spammer', 1]] },
+      { interval: 0.66, groups: [['runner', 12], ['sprinter', 10], ['tank', 2], ['spammer', 2]] },
       {
         interval: 0.54,
-        groups: [['runner', 12], ['sprinter', 10], ['spammer', 4], ['tank', 4]],
+        groups: [['runner', 12], ['sprinter', 10], ['spammer', 3], ['tank', 3]],
         boss: { kind: 'overlord', at: 3.0, hp: 1400 }
       }
     ]
@@ -327,6 +327,17 @@ renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.05;
 container.appendChild(renderer.domElement);
 const canvas = renderer.domElement;
+
+/* WebGL context loss recovery: keep the UI alive and tell the player */
+canvas.addEventListener('webglcontextlost', (event) => {
+  event.preventDefault();
+  addLog('\u26a0 GRAPHICS CONTEXT LOST \u2014 WAITING FOR RECOVERY', 'bad');
+  showBanner('GRAPHICS CONTEXT LOST', 'WAITING FOR GPU RECOVERY', true);
+}, false);
+canvas.addEventListener('webglcontextrestored', () => {
+  addLog('\u2713 GRAPHICS CONTEXT RESTORED', 'good');
+  showBanner('GRAPHICS RESTORED', 'RENDERING RESUMED', false);
+}, false);
 
 const scene = new THREE.Scene();
 
@@ -1865,6 +1876,8 @@ function removeTower(tower) {
 function pickTarget(tower) {
   let best = null;
   let bestScore = -Infinity;
+  let boss = null;
+  let maxNonBossProgress = -Infinity;
   const r2 = tower.range * tower.range;
   for (let i = 0; i < enemies.length; i++) {
     const e = enemies[i];
@@ -1874,12 +1887,11 @@ function pickTarget(tower) {
     const d2 = dx * dx + dz * dz;
     if (d2 > r2) continue;
 
-    /* Boss priority (2026-12-15): the OVERLORD is slow and spawns mid-swarm,
-       so 'first'/'fastest' rules ignored it while any trash was in range —
-       real builds dealt ~194 damage to it. An uncompromised tower always
-       engages the boss in range; a rewritten (compromised) tower keeps its
-       corrupted rule, so injection still hurts. */
-    if (e.def.boss && !tower.compromised) return e;
+    if (e.def.boss) {
+      boss = e;
+    } else if (e.progress > maxNonBossProgress) {
+      maxNonBossProgress = e.progress;
+    }
 
     let score;
     switch (tower.rules.targeting) {
@@ -1892,6 +1904,13 @@ function pickTarget(tower) {
     }
     if (score > bestScore) { bestScore = score; best = e; }
   }
+
+  /* Boss priority (phase 8 softening): an uncompromised tower engages the
+     OVERLORD only when no non-boss enemy AHEAD of it (progress > boss.progress)
+     is inside this tower's range. If trash is ahead in range, fall back to the
+     tower's normal targeting rule so tanks/escorts don't leak. A compromised
+     (rewritten) tower keeps its corrupted rule. */
+  if (boss && !tower.compromised && maxNonBossProgress <= boss.progress) return boss;
   return best;
 }
 
@@ -2453,6 +2472,11 @@ function spawnBoss(kind, hpOverride) {
   const e = spawnEnemy(kind, hpOverride);
   bossEnemy = e;
   el.bossBar.classList.remove('hidden');
+  /* show real HP immediately instead of the initial HTML "0 / 0" */
+  const initHp = e.maxHp + ' / ' + e.maxHp;
+  el.bossHp.textContent = initHp;
+  el.bossFill.style.width = '100%';
+  lastUI.bossHp = null;
   /* phase 7: every level's wave 3 is a boss wave; L4 gets the campaign-finale wording */
   const finale = LEVEL_ID >= MAX_LEVELS;
   if (finale) {
@@ -3191,9 +3215,15 @@ el.playBtn.addEventListener('click', () => {
   state.running = true;
   hintSticky = true;
   el.startScreen.classList.add('hidden');
-  showBanner('LEVEL ' + LEVEL_ID + ' \u2014 ' + LEVEL.name, 'DEPLOY AGENTS \u00b7 START WAVE 1', false);
-  syncUI();
-  setTimeout(() => setHint('PRESS 1-4 TO PICK A TOWER, THEN CLICK A FREE CELL NEXT TO THE PATH', true), 300);
+  if (LEVEL_ID === 4) {
+    showBanner('LEVEL 4 \u2014 CROSSFIRE', 'PRESS 1-4 TO PICK A TOWER, THEN CLICK A FREE CELL NEXT TO THE PATH', false);
+    syncUI();
+    setTimeout(() => setHint("CROSSFIRE: one cluster can't cover the right side \u2014 guard the core corner too.", true), 300);
+  } else {
+    showBanner('LEVEL ' + LEVEL_ID + ' \u2014 ' + LEVEL.name, 'DEPLOY AGENTS \u00b7 START WAVE 1', false);
+    syncUI();
+    setTimeout(() => setHint('PRESS 1-4 TO PICK A TOWER, THEN CLICK A FREE CELL NEXT TO THE PATH', true), 300);
+  }
 });
 
 /* retry / replay: reload this same level */
@@ -3242,6 +3272,7 @@ function updateBuildPop(dt) {
 }
 
 let bossPulseTimer = 0;
+let updateErrorLogged = false;
 
 function update(dt) {
   state.elapsed += dt;
@@ -3337,7 +3368,15 @@ function animate() {
   const raw = Math.min(clock.getDelta(), 0.06);
 
   if (state.running && !state.paused && !state.over) {
-    update(raw * state.speed);
+    try {
+      update(raw * state.speed);
+    } catch (err) {
+      /* keep rendering even if a gameplay update throws; log the first error only */
+      if (!updateErrorLogged) {
+        updateErrorLogged = true;
+        console.error('GRIDFALL update error (logged once):', err);
+      }
+    }
   } else {
     /* keep ambient motion alive while paused/menus */
     coreOrb.rotation.y += raw * 0.35;
