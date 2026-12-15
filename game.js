@@ -879,35 +879,136 @@ const coreGroup = new THREE.Group();
 coreGroup.position.copy(cellToWorld(CORE_CELL[0], CORE_CELL[1]));
 scene.add(coreGroup);
 
+/* Phase 12 core rebuild: the old plain teal octahedron in an open shell
+   with a white-blown ring read as a blob up close. Now: tiered bright base
+   with corner pylons, segmented armor shell with gaps, faceted orb with
+   edge lines + white-hot center, tilted orbit ring, faint energy beam. */
 const coreGlowMat = new THREE.MeshStandardMaterial({
-  color: 0x8ff6ff, emissive: 0x35e6ff, emissiveIntensity: 2.4, roughness: 0.2, metalness: 0.1
+  color: 0x19c8ee, emissive: 0x14b8e0, emissiveIntensity: 1.9,
+  roughness: 0.2, metalness: 0.1, flatShading: true
 });
 const coreShellMat = new THREE.MeshStandardMaterial({
-  color: 0x123044, roughness: 0.4, metalness: 0.7,
-  emissive: 0x0d7a99, emissiveIntensity: 0.8
+  color: 0x2c5a78, roughness: 0.38, metalness: 0.55,
+  emissive: 0x0d7a99, emissiveIntensity: 0.5, flatShading: true
+});
+const coreBaseMat = stdMat('coreBase', {
+  color: 0x33506b, roughness: 0.5, metalness: 0.55,
+  emissive: 0x0e4a66, emissiveIntensity: 0.45
+});
+const coreTrimMat = stdMat('coreTrim', {
+  color: 0x14b6e8, emissive: 0x0f9fd4, emissiveIntensity: 1.2,
+  roughness: 0.3, metalness: 0.2
 });
 
-const coreBase = new THREE.Mesh(new THREE.CylinderGeometry(1.05, 1.25, 0.5, 8), stdMat('coreBase', { color: 0x1a2634, roughness: 0.7, metalness: 0.6 }));
-coreBase.position.y = 0.25;
+/* tiered octagonal base with saturated trim rings (not white) */
+const coreBase = new THREE.Mesh(new THREE.CylinderGeometry(1.02, 1.24, 0.34, 8), coreBaseMat);
+coreBase.position.y = 0.17;
 coreBase.castShadow = true;
 coreBase.receiveShadow = true;
 coreGroup.add(coreBase);
+const coreBaseTop = new THREE.Mesh(new THREE.CylinderGeometry(0.78, 0.95, 0.26, 8), coreShellMat);
+coreBaseTop.position.y = 0.46;
+coreBaseTop.castShadow = true;
+coreGroup.add(coreBaseTop);
+const coreTrim = new THREE.Mesh(new THREE.TorusGeometry(1.1, 0.04, 6, 32), coreTrimMat);
+coreTrim.rotation.x = -Math.PI / 2;
+coreTrim.position.y = 0.35;
+coreGroup.add(coreTrim);
+const coreDisc = new THREE.Mesh(
+  new THREE.CircleGeometry(1.28, 32),
+  new THREE.MeshBasicMaterial({ color: 0x14b6e8, transparent: true, opacity: 0.3, depthWrite: false })
+);
+coreDisc.rotation.x = -Math.PI / 2;
+coreDisc.position.y = 0.03;
+coreGroup.add(coreDisc);
 
-const coreRing = new THREE.Mesh(new THREE.TorusGeometry(0.95, 0.07, 6, 24), coreGlowMat);
+/* four corner pylons leaning in toward the orb, glowing tips */
+for (let i = 0; i < 4; i++) {
+  const a = i * Math.PI / 2 + Math.PI / 4;
+  const px = Math.sin(a) * 0.92, pz = Math.cos(a) * 0.92;
+  const pylon = new THREE.Mesh(new THREE.BoxGeometry(0.16, 1.15, 0.16), coreShellMat);
+  pylon.position.set(px, 0.85, pz);
+  pylon.rotation.set(Math.cos(a) * 0.22, a, -Math.sin(a) * 0.22);
+  pylon.castShadow = true;
+  coreGroup.add(pylon);
+  const tip = new THREE.Mesh(new THREE.OctahedronGeometry(0.09, 0), coreGlowMat);
+  tip.position.set(Math.sin(a) * 0.8, 1.48, Math.cos(a) * 0.8);
+  coreGroup.add(tip);
+}
+
+/* main ring around the shell waist */
+const coreRing = new THREE.Mesh(new THREE.TorusGeometry(0.92, 0.055, 6, 32), coreTrimMat);
 coreRing.rotation.x = -Math.PI / 2;
-coreRing.position.y = 0.55;
+coreRing.position.y = 0.72;
 coreGroup.add(coreRing);
 
-const coreShell = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.75, 1.5, 6, 1, true), coreShellMat);
-coreShell.position.y = 1.35;
+/* segmented armor shell: six angled panels with gaps so the orb shows
+   through; the whole shell counter-rotates slowly against the orb */
+const coreShell = new THREE.Group();
+coreShell.position.y = 1.42;
+for (let i = 0; i < 6; i++) {
+  const a = i * Math.PI / 3;
+  const panel = new THREE.Mesh(new THREE.BoxGeometry(0.52, 1.05, 0.09), coreShellMat);
+  panel.position.set(Math.sin(a) * 0.72, 0, Math.cos(a) * 0.72);
+  panel.rotation.set(0.16, a, 0);
+  panel.castShadow = true;
+  coreShell.add(panel);
+  const strip = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.8, 0.03), coreGlowMat);
+  strip.position.set(Math.sin(a) * 0.78, 0, Math.cos(a) * 0.78);
+  strip.rotation.set(0.16, a, 0);
+  coreShell.add(strip);
+}
+const shellTop = new THREE.Mesh(new THREE.TorusGeometry(0.62, 0.045, 6, 28), coreTrimMat);
+shellTop.rotation.x = -Math.PI / 2;
+shellTop.position.y = 0.58;
+coreShell.add(shellTop);
+const shellBottom = new THREE.Mesh(new THREE.TorusGeometry(0.8, 0.045, 6, 28), coreTrimMat);
+shellBottom.rotation.x = -Math.PI / 2;
+shellBottom.position.y = -0.58;
+coreShell.add(shellBottom);
+/* tilted orbit ring with nodes, rides the shell rotation */
+const coreOrbit = new THREE.Group();
+coreOrbit.rotation.x = 1.05;
+const orbitRing = new THREE.Mesh(new THREE.TorusGeometry(0.98, 0.03, 5, 36), coreGlowMat);
+coreOrbit.add(orbitRing);
+for (let i = 0; i < 3; i++) {
+  const a = i * Math.PI * 2 / 3;
+  const node = new THREE.Mesh(new THREE.OctahedronGeometry(0.08, 0), coreGlowMat);
+  node.position.set(Math.sin(a) * 0.98, Math.cos(a) * 0.98, 0);
+  coreOrbit.add(node);
+}
+coreShell.add(coreOrbit);
 coreGroup.add(coreShell);
 
-const coreOrb = new THREE.Mesh(new THREE.OctahedronGeometry(0.62, 0), coreGlowMat);
-coreOrb.position.y = 1.35;
+/* faceted orb with defined edges and a white-hot center */
+const coreOrb = new THREE.Mesh(new THREE.IcosahedronGeometry(0.54, 0), coreGlowMat);
+coreOrb.position.y = 1.42;
+coreOrb.castShadow = true;
+const coreEdges = new THREE.LineSegments(
+  new THREE.EdgesGeometry(new THREE.IcosahedronGeometry(0.55, 0)),
+  new THREE.LineBasicMaterial({ color: 0xd9f8ff, transparent: true, opacity: 0.75 })
+);
+coreOrb.add(coreEdges);
+const coreInner = new THREE.Mesh(
+  new THREE.OctahedronGeometry(0.27, 0),
+  stdMat('coreInner', { color: 0xffffff, emissive: 0xeaf9ff, emissiveIntensity: 1.7, roughness: 0.2, flatShading: true })
+);
+coreOrb.add(coreInner);
 coreGroup.add(coreOrb);
 
+/* faint vertical energy beam above the core */
+const coreBeam = new THREE.Mesh(
+  new THREE.CylinderGeometry(0.09, 0.2, 3.4, 10, 1, true),
+  new THREE.MeshBasicMaterial({
+    color: 0x35e6ff, transparent: true, opacity: 0.14,
+    blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide
+  })
+);
+coreBeam.position.y = 3.6;
+coreGroup.add(coreBeam);
+
 const coreLight = new THREE.PointLight(0x35e6ff, 2.2, 16, 2);
-coreLight.position.y = 1.5;
+coreLight.position.y = 1.6;
 coreGroup.add(coreLight);
 
 /* ---- hover highlight ---- */
@@ -1629,7 +1730,7 @@ const shieldGeo = new THREE.SphereGeometry(1.02, 12, 8);
 function applyLevelVisual(tower) {
   const lvl = tower.level;
   tower.baseScale = LEVEL_SCALE[lvl - 1];
-  tower.baseGlow = 1.9 + lvl * 0.6;
+  tower.baseGlow = 1.55 + lvl * 0.45; /* phase 12: less white blow-out on pale accents */
   if (!tower.compromised) {
     tower.glowMat.emissiveIntensity = tower.baseGlow;
     tower.glowMat.color.setHex(tower.def.color);
@@ -1665,9 +1766,22 @@ function towerMaterials(type) {
       color: pal.armor, emissive: def.color, emissiveIntensity: 0.34,
       roughness: 0.38, metalness: 0.45
     }),
+    /* Phase 12: two-tone ice — pale + deep teal shards side by side so the
+       facets read at close zoom instead of one washed-out blob. Lower
+       emissive than phase 11; contrast comes from the tone split. */
     ice: stdMat('tw-ice-shard', {
-      color: 0xd8f7ff, emissive: 0x6fc4e8, emissiveIntensity: 0.85,
-      roughness: 0.16, metalness: 0.15, transparent: true, opacity: 0.88, flatShading: true
+      color: 0xcdf3ff, emissive: 0x5fb6dd, emissiveIntensity: 0.5,
+      roughness: 0.14, metalness: 0.1, transparent: true, opacity: 0.94, flatShading: true
+    }),
+    iceDeep: stdMat('tw-ice-deep', {
+      color: 0x1d84ad, emissive: 0x0d5d85, emissiveIntensity: 0.55,
+      roughness: 0.2, metalness: 0.15, transparent: true, opacity: 0.97, flatShading: true
+    }),
+    /* saturated icy ring — the shared glow material at full intensity
+       blows pale cyan out to a plain white ring */
+    frostRing: stdMat('tw-frost-ring', {
+      color: 0x2fb9ec, emissive: 0x1d9fd8, emissiveIntensity: 1.15,
+      roughness: 0.3, metalness: 0.2
     }),
     violet: stdMat('tw-purifier-violet', {
       color: 0x8660c2, emissive: 0x8dff9e, emissiveIntensity: 0.16,
@@ -1684,7 +1798,7 @@ function towerMaterials(type) {
    (so compromise recolor still turns every accent part red), level-gated
    extra parts returned as levelParts[i] = meshes visible from level i+2. */
 function createTowerVisual(type) {
-  const { dark, armor, ice, violet, glow } = towerMaterials(type);
+  const { dark, armor, ice, iceDeep, frostRing, violet, glow } = towerMaterials(type);
   const group = new THREE.Group();
   const head = new THREE.Group();
   const levelParts = [[], []];
@@ -1704,12 +1818,46 @@ function createTowerVisual(type) {
     return m;
   };
 
+  /* Phase 12 crystal: 4-sided upper spike + shorter inverted lower spike
+     (bipyramid silhouette) with pale edge lines so every facet is defined
+     at close zoom. Origin at the crystal's waist. */
+  const iceEdgeMat = new THREE.LineBasicMaterial({
+    color: 0xd6f6ff, transparent: true, opacity: 0.6
+  });
+  const addCrystal = (parent, r, h, material, x, y, z, rx = 0, ry = 0, rz = 0, lv = 0) => {
+    const g = new THREE.Group();
+    g.position.set(x, y, z);
+    g.rotation.set(rx, ry, rz);
+    const key = 'p12-crystal-' + r.toFixed(2) + '-' + h.toFixed(2);
+    const upper = new THREE.Mesh(
+      geo(key + '-u', () => new THREE.ConeGeometry(r, h * 0.72, 4)), material);
+    upper.position.y = h * 0.36;
+    upper.rotation.y = Math.PI / 4;
+    g.add(upper);
+    const lower = new THREE.Mesh(
+      geo(key + '-l', () => new THREE.ConeGeometry(r * 0.92, h * 0.34, 4)), material);
+    lower.position.y = -h * 0.17;
+    lower.rotation.set(Math.PI, Math.PI / 4, 0);
+    g.add(lower);
+    const edges = new THREE.LineSegments(
+      geo(key + '-e', () => new THREE.EdgesGeometry(new THREE.ConeGeometry(r, h * 0.72, 4))),
+      iceEdgeMat);
+    edges.position.y = h * 0.36;
+    edges.rotation.y = Math.PI / 4;
+    g.add(edges);
+    parent.add(g);
+    if (lv) { g.visible = false; levelParts[lv - 2].push(g); }
+    return g;
+  };
+
   /* Phase 11: colored base glow disc + bright ring under every tower so it
-     pops off the dark board at gameplay distance. */
+     pops off the dark board at gameplay distance. Phase 12: saturated ring
+     colors — the pale type colors read as plain white rings up close. */
+  const RING_COLOR = { sentry: 0x14b6e8, cannon: 0xff8a1e, frost: 0x2fb9ec, purifier: 0x35dd62 };
   const baseDisc = new THREE.Mesh(
     geo('p11-base-disc', () => new THREE.CircleGeometry(0.88, 28)),
     new THREE.MeshBasicMaterial({
-      color: TOWER_TYPES[type].color, transparent: true, opacity: 0.5, depthWrite: false
+      color: RING_COLOR[type], transparent: true, opacity: 0.34, depthWrite: false
     })
   );
   baseDisc.rotation.x = -Math.PI / 2;
@@ -1718,7 +1866,7 @@ function createTowerVisual(type) {
   const baseRing = new THREE.Mesh(
     geo('p11-base-ring', () => new THREE.RingGeometry(0.88, 1.0, 36)),
     new THREE.MeshBasicMaterial({
-      color: TOWER_TYPES[type].color, transparent: true, opacity: 0.95, depthWrite: false
+      color: RING_COLOR[type], transparent: true, opacity: 0.95, depthWrite: false
     })
   );
   baseRing.rotation.x = -Math.PI / 2;
@@ -1875,55 +2023,68 @@ function createTowerVisual(type) {
     muzzle.position.set(0, 0, 0);
     head.add(muzzle);
   } else {
-    /* frost crystal spire: faceted shards around a glowing core */
-    add(group, geo('p10-f-base', () => new THREE.CylinderGeometry(0.58, 0.74, 0.18, 8)), dark, 0, 0.09, 0);
+    /* Phase 12 frost: open cluster of two-tone faceted crystals leaning
+       outward around a floating core that stays visible through the gaps
+       (the old central cone hid the core and read as one teal blob). */
+    add(group, geo('p10-f-base', () => new THREE.CylinderGeometry(0.56, 0.72, 0.18, 8)), dark, 0, 0.09, 0);
     add(group, geo('p10-f-step', () => new THREE.CylinderGeometry(0.34, 0.48, 0.12, 8)), armor, 0, 0.2, 0);
-    add(group, geo('p10-f-ring', () => new THREE.TorusGeometry(0.64, 0.06, 5, 24)), glow, 0, 0.22, 0, Math.PI / 2, 0, 0);
-    /* small base crystal nubs around the frost ring */
-    for (let i = 0; i < 5; i++) {
-      const a = i * Math.PI * 2 / 5;
-      add(group, geo('p10-f-nub', () => new THREE.ConeGeometry(0.11, 0.42, 5)), ice,
-        Math.sin(a) * 0.46, 0.4, Math.cos(a) * 0.46, Math.cos(a) * 0.3, 0, -Math.sin(a) * 0.3);
+    /* saturated icy rings instead of the white-blown shared glow */
+    add(group, geo('p12-f-ring', () => new THREE.TorusGeometry(0.63, 0.045, 6, 28)), frostRing, 0, 0.2, 0, Math.PI / 2, 0, 0);
+    add(group, geo('p12-f-ring-in', () => new THREE.TorusGeometry(0.45, 0.024, 5, 24)), frostRing, 0, 0.27, 0, Math.PI / 2, 0, 0);
+    /* small base crystals, alternating deep/pale, tilted outward */
+    for (let i = 0; i < 6; i++) {
+      const a = i * Math.PI / 3 + 0.3;
+      addCrystal(group, 0.1, 0.44, i % 2 ? ice : iceDeep,
+        Math.sin(a) * 0.47, 0.38, Math.cos(a) * 0.47,
+        Math.cos(a) * 0.38, a, -Math.sin(a) * 0.38);
     }
 
-    head.position.y = 0.95;
-    /* bright core */
-    add(head, geo('p10-f-core', () => new THREE.OctahedronGeometry(0.2, 0)), glow, 0, 0, 0);
-    /* central spire + surrounding faceted shards */
-    add(head, geo('p10-f-main', () => new THREE.ConeGeometry(0.19, 0.9, 5)), ice, 0, 0.2, 0);
+    head.position.y = 0.92;
+    /* floating glowing core, clear of the shards so it always reads;
+       white-hot center inside a cyan shell */
+    add(head, geo('p12-f-core', () => new THREE.OctahedronGeometry(0.21, 0)), glow, 0, 0.24, 0);
+    add(head, geo('p12-f-core-in', () => new THREE.OctahedronGeometry(0.11, 0)),
+      stdMat('tw-core-white', { color: 0xffffff, emissive: 0xeaf9ff, emissiveIntensity: 1.6, roughness: 0.2 }),
+      0, 0.24, 0);
+    /* five main shards of varied height leaning outward around the core */
     const shardSpec = [
-      [0.14, 0.72, 0.26, 0.4], [0.13, 0.62, 0.28, 2.0],
-      [0.14, 0.66, 0.27, 3.5], [0.12, 0.52, 0.3, 5.0],
-      [0.13, 0.58, 0.28, 0.9]
+      [0.17, 1.18, 0.27, 0.2], [0.15, 0.92, 0.3, 1.45],
+      [0.16, 1.05, 0.28, 2.7], [0.14, 0.8, 0.31, 3.95],
+      [0.15, 0.98, 0.29, 5.2]
     ];
     for (let i = 0; i < shardSpec.length; i++) {
       const sp = shardSpec[i];
-      add(head, geo('p10-f-shard-' + i, () => new THREE.ConeGeometry(sp[0], sp[1], 5)), ice,
-        Math.sin(sp[3]) * sp[2], 0.1, Math.cos(sp[3]) * sp[2], Math.cos(sp[3]) * 0.3, 0, -Math.sin(sp[3]) * 0.3);
+      addCrystal(head, sp[0], sp[1], i % 2 ? iceDeep : ice,
+        Math.sin(sp[3]) * sp[2], 0.02, Math.cos(sp[3]) * sp[2],
+        Math.cos(sp[3]) * 0.34, sp[3], -Math.sin(sp[3]) * 0.34);
     }
-    /* orbiting shard ring (spins with the slowly rotating head) */
-    add(head, geo('p10-f-orbit', () => new THREE.TorusGeometry(0.5, 0.022, 4, 20)), glow, 0, 0.08, 0, Math.PI / 2, 0, 0);
+    /* three small crystals floating on the orbit ring (head spins slowly,
+       so they circle the core) */
+    add(head, geo('p12-f-orbit', () => new THREE.TorusGeometry(0.54, 0.018, 4, 24)), frostRing, 0, 0.3, 0, Math.PI / 2, 0, 0);
     for (let i = 0; i < 3; i++) {
-      const a = i * Math.PI * 2 / 3;
-      add(head, geo('p10-f-orbitnode', () => new THREE.OctahedronGeometry(0.06, 0)), glow,
-        Math.sin(a) * 0.5, 0.08, Math.cos(a) * 0.5);
+      const a = i * Math.PI * 2 / 3 + 0.5;
+      addCrystal(head, 0.07, 0.3, i % 2 ? ice : iceDeep,
+        Math.sin(a) * 0.54, 0.34, Math.cos(a) * 0.54,
+        Math.cos(a) * 0.5, a, -Math.sin(a) * 0.5);
     }
 
-    /* L2: extra outer shards + lower glow ring */
+    /* L2: extra outer crystals + lower icy ring */
     for (let i = 0; i < 4; i++) {
-      const a = i * Math.PI / 2 + 0.55;
-      addLevel(2, head, geo('p10-f-shard2', () => new THREE.ConeGeometry(0.11, 0.52, 5)), ice,
-        Math.sin(a) * 0.4, -0.02, Math.cos(a) * 0.4, Math.cos(a) * 0.42, 0, -Math.sin(a) * 0.42);
+      const a = i * Math.PI / 2 + 0.85;
+      addCrystal(head, 0.11, 0.62, i % 2 ? ice : iceDeep,
+        Math.sin(a) * 0.42, -0.06, Math.cos(a) * 0.42,
+        Math.cos(a) * 0.48, a, -Math.sin(a) * 0.48, 2);
     }
-    addLevel(2, head, geo('p10-f-ring2', () => new THREE.TorusGeometry(0.42, 0.025, 4, 18)), glow, 0, -0.12, 0, Math.PI / 2, 0, 0);
-    /* L3: crown shards + tall outer spire + bright outer base ring */
+    addLevel(2, head, geo('p12-f-ring2', () => new THREE.TorusGeometry(0.44, 0.022, 4, 20)), frostRing, 0, -0.14, 0, Math.PI / 2, 0, 0);
+    /* L3: crown crystals above the core + tall outer spire + outer base ring */
     for (let i = 0; i < 3; i++) {
       const a = i * Math.PI * 2 / 3 + 0.4;
-      addLevel(3, head, geo('p10-f-crown', () => new THREE.ConeGeometry(0.07, 0.36, 4)), ice,
-        Math.sin(a) * 0.14, 0.56, Math.cos(a) * 0.14, Math.cos(a) * 0.25, 0, -Math.sin(a) * 0.25);
+      addCrystal(head, 0.07, 0.4, i % 2 ? iceDeep : ice,
+        Math.sin(a) * 0.16, 0.62, Math.cos(a) * 0.16,
+        Math.cos(a) * 0.3, a, -Math.sin(a) * 0.3, 3);
     }
-    addLevel(3, head, geo('p10-f-tall', () => new THREE.ConeGeometry(0.09, 0.62, 4)), ice, 0.36, 0.22, -0.2, 0.16, 0, -0.3);
-    addLevel(3, group, geo('p10-f-outer-ring', () => new THREE.TorusGeometry(0.72, 0.03, 4, 24)), glow, 0, 0.14, 0, Math.PI / 2, 0, 0);
+    addCrystal(head, 0.1, 0.78, iceDeep, 0.38, 0.14, -0.22, 0.18, 0.6, -0.36, 3);
+    addLevel(3, group, geo('p12-f-outer-ring', () => new THREE.TorusGeometry(0.74, 0.028, 4, 28)), frostRing, 0, 0.13, 0, Math.PI / 2, 0, 0);
 
     muzzle = new THREE.Object3D();
     muzzle.position.set(0, 0, 0);
@@ -2009,7 +2170,7 @@ function createTower(type, col, row) {
     level: 1,
     invested: def.cost,
     baseScale: LEVEL_SCALE[0],
-    baseGlow: 2.5,
+    baseGlow: 2.0,
     cooldown: 0.35 + Math.random() * 0.2,
     recoil: 0,
     target: null,
@@ -3521,6 +3682,7 @@ function update(dt) {
   coreOrb.rotation.y += dt * 0.9;
   coreOrb.rotation.x += dt * 0.4;
   coreRing.rotation.z += dt * 0.7;
+  coreShell.rotation.y -= dt * 0.28;
   const pulse = 1 + Math.sin(state.elapsed * 2.4) * 0.06;
   coreOrb.scale.setScalar(pulse);
   coreLight.intensity = 2.0 + Math.sin(state.elapsed * 3) * 0.5;
@@ -3532,7 +3694,7 @@ function update(dt) {
 
   /* core integrity visual */
   const hpK = state.coreHp / CORE_MAX_HP;
-  coreGlowMat.emissiveIntensity = 1.1 + hpK * 1.5 + Math.sin(state.elapsed * 4) * 0.15;
+  coreGlowMat.emissiveIntensity = 0.85 + hpK * 1.05 + Math.sin(state.elapsed * 4) * 0.12;
   coreGlowMat.emissive.setHex(hpK > 0.35 ? 0x35e6ff : 0xff3b5c);
 
   syncUI();
@@ -3560,6 +3722,7 @@ function animate() {
     /* keep ambient motion alive while paused/menus */
     coreOrb.rotation.y += raw * 0.35;
     coreRing.rotation.z += raw * 0.3;
+    coreShell.rotation.y -= raw * 0.14;
     updateBuildPop(raw);
   }
 
