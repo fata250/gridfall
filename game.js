@@ -23,7 +23,7 @@ const TOWER_TYPES = {
     desc: 'fast · single target'
   },
   cannon: {
-    name: 'CANNON', cost: 120, range: 4.8, damage: 30, rate: 1.5,
+    name: 'CANNON', cost: 120, range: 4.8, damage: 33, rate: 1.5,
     color: 0xffab3d, splash: 2.8, slow: 0, hotkey: '2',
     desc: 'slow · splash damage'
   },
@@ -33,7 +33,7 @@ const TOWER_TYPES = {
     desc: 'slows everything in range'
   },
   purifier: {
-    name: 'PURIFIER', cost: 100, range: 4.0, damage: 0, rate: 3.0,
+    name: 'PURIFIER', cost: 100, range: 4.6, damage: 0, rate: 3.0,
     color: 0x8dff9e, splash: 0, slow: 0, hotkey: '4', support: true,
     desc: 'no damage · cleanses injections'
   }
@@ -63,10 +63,16 @@ const ENEMY_TYPES = {
   tank:     { name: 'TANK',     hp: 345, speed: 1.35, reward: 16, coreDamage: 22, color: 0xff5b4a, barColor: '#ff5b4a' },
   spammer:  { name: 'SPAMMER',  hp: 120, speed: 2.2,  reward: 10, coreDamage: 12, color: 0x8bff6a, barColor: '#8bff6a' },
   overlord: {
-    /* HP is final (boss ignores wave HP scaling below): a strong clustered
-       build dealt ~846 damage in playtest, so 700 is killable with a margin
-       while a weak build still leaks it for 40 core damage. */
-    name: 'OVERLORD', hp: 700, speed: 0.9, reward: 150, coreDamage: 40,
+    /* Phase 4 kill math: 62-unit serpentine path at speed 0.9 gives ~69s
+       exposure (~92s under continuous Lv1 Frost half-slow). A strong ~1.3k
+       credit build (4x Lv2 Verif Sentries + 2x Lv2 Verif Cannons + Frost +
+       Purifier) has ~230 raw DPS while in range; towers cover ~8.5 path units
+       each (~12.6s per tower with slow) -> ~2.9k gross, minus ~30% boss-cast
+       downtime and trash-targeting -> ~1.8k damage. Mica's clustered build
+       managed ~846. Base 625 x2.4 wave-8 scaling = 1500 effective: a strong
+       spread build kills it shortly before the core; clustered/natural builds
+       still leak it for 40. */
+    name: 'OVERLORD', hp: 625, speed: 0.9, reward: 150, coreDamage: 40,
     color: 0x6a2a8f, barColor: '#c07bff', boss: true,
     injectEvery: 3.5, injectRadius: 9, injectMax: 2, slowFactor: 0.5
   }
@@ -122,12 +128,13 @@ const COMPROMISE_LABEL = {
 };
 
 const WAVE_TABLE = [
-  { interval: 0.95, groups: [['runner', 8]] },
-  { interval: 0.85, groups: [['runner', 8], ['sprinter', 4]] },
-  { interval: 0.8,  groups: [['runner', 6], ['sprinter', 7]] },
+  { interval: 0.9,  groups: [['runner', 8]] },
+  { interval: 0.82, groups: [['runner', 9], ['sprinter', 5]] },
+  { interval: 0.75, groups: [['runner', 7], ['sprinter', 8]] },
+  /* wave 4 (first tanks) intentionally left as the cliff it already is */
   { interval: 0.8,  groups: [['runner', 6], ['sprinter', 4], ['tank', 2]] },
-  { interval: 0.72, groups: [['sprinter', 9], ['spammer', 2]] },
-  { interval: 0.68, groups: [['runner', 8], ['tank', 3], ['spammer', 2]] },
+  { interval: 0.68, groups: [['sprinter', 10], ['spammer', 2]] },
+  { interval: 0.64, groups: [['runner', 9], ['tank', 3], ['spammer', 2]] },
   { interval: 0.62, groups: [['sprinter', 10], ['spammer', 3], ['tank', 2]] },
   {
     interval: 0.55,
@@ -396,61 +403,133 @@ const Audio = (() => {
   let master = null;
   let muted = false;
   let noiseBuffer = null;
+  let ambient = null;
 
   function init() {
-    if (ctx) { if (ctx.state === 'suspended') ctx.resume(); return; }
-    const AC = window.AudioContext || window.webkitAudioContext;
-    if (!AC) return;
-    ctx = new AC();
-    master = ctx.createGain();
-    master.gain.value = 0.5;
-    master.connect(ctx.destination);
+    try {
+      if (ctx) { if (ctx.state === 'suspended') ctx.resume(); return; }
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      ctx = new AC();
+      master = ctx.createGain();
+      master.gain.value = 0.5;
+      master.connect(ctx.destination);
 
-    const len = Math.floor(ctx.sampleRate * 0.4);
-    noiseBuffer = ctx.createBuffer(1, len, ctx.sampleRate);
-    const data = noiseBuffer.getChannelData(0);
-    for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+      const len = Math.floor(ctx.sampleRate * 0.4);
+      noiseBuffer = ctx.createBuffer(1, len, ctx.sampleRate);
+      const data = noiseBuffer.getChannelData(0);
+      for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+    } catch (e) {
+      ctx = null; master = null; noiseBuffer = null;
+    }
   }
 
   function tone(freq, dur, type, gain, slideTo) {
     if (!ctx || muted) return;
-    const t = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    const g = ctx.createGain();
-    osc.type = type;
-    osc.frequency.setValueAtTime(freq, t);
-    if (slideTo) osc.frequency.exponentialRampToValueAtTime(Math.max(20, slideTo), t + dur);
-    g.gain.setValueAtTime(0.0001, t);
-    g.gain.exponentialRampToValueAtTime(gain, t + 0.008);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-    osc.connect(g).connect(master);
-    osc.start(t);
-    osc.stop(t + dur + 0.02);
+    try {
+      const t = ctx.currentTime;
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, t);
+      if (slideTo) osc.frequency.exponentialRampToValueAtTime(Math.max(20, slideTo), t + dur);
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(gain, t + 0.008);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      osc.connect(g).connect(master);
+      osc.start(t);
+      osc.stop(t + dur + 0.02);
+    } catch (e) { /* audio failure must never break the game */ }
   }
 
   function noise(dur, gain, filterFreq, q = 1) {
     if (!ctx || muted || !noiseBuffer) return;
-    const t = ctx.currentTime;
-    const src = ctx.createBufferSource();
-    src.buffer = noiseBuffer;
-    const bp = ctx.createBiquadFilter();
-    bp.type = 'bandpass';
-    bp.frequency.value = filterFreq;
-    bp.Q.value = q;
-    const g = ctx.createGain();
-    g.gain.setValueAtTime(gain, t);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-    src.connect(bp).connect(g).connect(master);
-    src.start(t);
-    src.stop(t + dur + 0.02);
+    try {
+      const t = ctx.currentTime;
+      const src = ctx.createBufferSource();
+      src.buffer = noiseBuffer;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.value = filterFreq;
+      bp.Q.value = q;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(gain, t);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      src.connect(bp).connect(g).connect(master);
+      src.start(t);
+      src.stop(t + dur + 0.02);
+    } catch (e) { /* ignore */ }
+  }
+
+  /* quiet detuned low pad that runs while a game is in progress; routed
+     through master so mute (M) silences it with everything else */
+  function startAmbient() {
+    if (!ctx || muted) return;
+    try {
+      if (!ambient) {
+        const g = ctx.createGain();
+        g.gain.value = 0.0001;
+        const lp = ctx.createBiquadFilter();
+        lp.type = 'lowpass'; lp.frequency.value = 300; lp.Q.value = 0.4;
+        const o1 = ctx.createOscillator(); o1.type = 'sine'; o1.frequency.value = 55;
+        const o2 = ctx.createOscillator(); o2.type = 'triangle'; o2.frequency.value = 82.4;
+        const o2g = ctx.createGain(); o2g.gain.value = 0.4;
+        const lfo = ctx.createOscillator(); lfo.type = 'sine'; lfo.frequency.value = 0.1;
+        const lfoG = ctx.createGain(); lfoG.gain.value = 0.008;
+        o1.connect(lp);
+        o2.connect(o2g).connect(lp);
+        lp.connect(g).connect(master);
+        lfo.connect(lfoG).connect(g.gain);
+        o1.start(); o2.start(); lfo.start();
+        ambient = { g };
+      }
+      const t = ctx.currentTime;
+      ambient.g.gain.cancelScheduledValues(t);
+      ambient.g.gain.setValueAtTime(Math.max(0.0001, ambient.g.gain.value), t);
+      ambient.g.gain.exponentialRampToValueAtTime(0.03, t + 1.4);
+    } catch (e) { /* ignore */ }
+  }
+
+  function stopAmbient() {
+    if (!ctx || !ambient) return;
+    try {
+      const t = ctx.currentTime;
+      ambient.g.gain.cancelScheduledValues(t);
+      ambient.g.gain.setValueAtTime(Math.max(0.0001, ambient.g.gain.value), t);
+      ambient.g.gain.exponentialRampToValueAtTime(0.0001, t + 0.35);
+    } catch (e) { /* ignore */ }
+  }
+
+  /* rising warning tone during an injection wind-up (boss version lower/wider) */
+  function injectWindup(boss) {
+    if (!ctx || muted) return;
+    try {
+      const t = ctx.currentTime;
+      const dur = 0.85;
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'sawtooth';
+      const f0 = boss ? 110 : 300;
+      const f1 = boss ? 320 : 820;
+      osc.frequency.setValueAtTime(f0, t);
+      osc.frequency.exponentialRampToValueAtTime(f1, t + dur);
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(boss ? 0.07 : 0.045, t + dur * 0.85);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      osc.connect(g).connect(master);
+      osc.start(t);
+      osc.stop(t + dur + 0.03);
+    } catch (e) { /* ignore */ }
   }
 
   return {
     init,
+    startAmbient,
+    stopAmbient,
     get muted() { return muted; },
     toggleMute() {
       muted = !muted;
-      if (master) master.gain.value = muted ? 0 : 0.5;
+      try { if (master) master.gain.value = muted ? 0 : 0.5; } catch (e) { /* ignore */ }
       return muted;
     },
     shoot(type) {
@@ -474,6 +553,24 @@ const Audio = (() => {
     flip() { tone(120, 0.22, 'sawtooth', 0.13, 60); noise(0.16, 0.1, 520, 0.7); },
     purify() { tone(660, 0.18, 'sine', 0.06, 1320); setTimeout(() => tone(990, 0.22, 'sine', 0.05, 660), 90); },
     upgrade() { tone(480, 0.08, 'triangle', 0.09, 640); setTimeout(() => tone(960, 0.14, 'triangle', 0.08, 1280), 80); },
+    injectWindup,
+    bossSpawn() {
+      tone(72, 1.1, 'sawtooth', 0.17, 34);
+      noise(0.55, 0.13, 180, 0.5);
+      setTimeout(() => tone(210, 0.7, 'square', 0.07, 58), 120);
+      setTimeout(() => tone(140, 0.9, 'sawtooth', 0.09, 42), 380);
+    },
+    bossPulse() {
+      tone(52, 0.42, 'sine', 0.085, 40);
+      noise(0.16, 0.03, 140, 0.8);
+    },
+    bossDeath() {
+      tone(120, 0.9, 'sawtooth', 0.17, 28);
+      noise(0.8, 0.22, 260, 0.5);
+      setTimeout(() => tone(392, 0.35, 'triangle', 0.08), 120);
+      setTimeout(() => tone(523, 0.4, 'triangle', 0.08), 240);
+      setTimeout(() => tone(784, 0.55, 'triangle', 0.09), 360);
+    },
     waveStart() {
       [392, 523, 659].forEach((f, i) => setTimeout(() => tone(f, 0.32, 'triangle', 0.09), i * 95));
     },
@@ -1254,7 +1351,7 @@ function towerFire(tower, target) {
 
   if (def.splash > 0) {
     spawnTracer(tmpMuzzle, tmpTarget, tracerMats.orange, 0.11);
-    spawnParticles(tmpMuzzle, 3, fxMats.orange, 0.6, 0.4);
+    spawnParticles(tmpMuzzle, 3 + tower.level - 1, fxMats.orange, 0.6, 0.4);
     spawnParticles(tmpTarget, 6, fxMats.orange, 1.3, 1);
     spawnPulse(tmpTarget, def.splash, 0xffa53d);
     for (let i = 0; i < enemies.length; i++) {
@@ -1270,7 +1367,7 @@ function towerFire(tower, target) {
     }
   } else {
     spawnTracer(tmpMuzzle, tmpTarget, tracerMats.cyan, 0.06);
-    spawnParticles(tmpMuzzle, 2, fxMats.cyan, 0.5, 0.4);
+    spawnParticles(tmpMuzzle, 2 + tower.level - 1, fxMats.cyan, 0.5 + (tower.level - 1) * 0.15, 0.4);
     spawnParticles(tmpTarget, 3, fxMats.hot, 0.8, 1);
     damageEnemy(target, tower.damage);
     if (Math.random() > 0.5) Audio.hit();
@@ -1541,7 +1638,7 @@ function spawnEnemy(kind) {
   const hpMul = 1 + 0.2 * Math.max(0, wave.index - 1);
   const spMul = 1 + 0.035 * Math.max(0, wave.index - 1);
 
-  const maxHp = def.boss ? def.hp : Math.round(def.hp * hpMul);
+  const maxHp = Math.round(def.hp * hpMul);
   /* the boss ignores the per-wave speed ramp so it stays deliberately slow */
   const speedMul = def.boss ? 1 : spMul;
   const pos = new THREE.Vector3();
@@ -1603,14 +1700,17 @@ function killEnemy(e, reward) {
     state.credits += e.def.reward;
     state.creditsEarned += e.def.reward;
     state.kills++;
-    Audio.death();
+    if (!e.def.boss) Audio.death();
   }
   if (e.def.boss) {
     hideBossBar();
     addLog('\u2620 OVERLORD destroyed \u2014 +150 credits', 'good');
     showBanner('OVERLORD DOWN', '+150 CREDITS', false);
     spawnParticles(e.mesh.position, 26, fxMats.red, 2.2, 0.8);
+    spawnParticles(e.mesh.position, 14, fxMats.white, 1.8, 0.5);
     spawnPulse(e.mesh.position, 4.5, 0xff2d7a);
+    spawnPulse(e.mesh.position, 6.5, 0xffa53d);
+    Audio.bossDeath();
   } else {
     spawnParticles(e.mesh.position, e.kind === 'tank' ? 12 : 7, fxMats[e.kind === 'sprinter' ? 'red' : 'hot'], 1.4, 1);
   }
@@ -1670,6 +1770,8 @@ function updateEnemies(dt) {
     e.mesh.rotation.y = Math.atan2(tmpDir.x, tmpDir.z);
     if (e.kind === 'spammer') {
       e.mesh.rotation.z = Math.sin(state.elapsed * 3 + e.phase) * 0.12;
+    } else if (e.def.boss) {
+      e.mesh.scale.setScalar(1 + Math.sin(state.elapsed * 3.2 + e.phase) * 0.025);
     }
     if (e.def.injectEvery || e.kind === 'spammer') updateSpammerInjection(e, dt);
   }
@@ -1713,6 +1815,7 @@ function updateSpammerInjection(e, dt) {
   if (targets.length) {
     e.injectTargets = targets;
     e.injectWind = INJECT_WINDUP;
+    Audio.injectWindup(boss);
     if (boss) spawnPulse(e.mesh.position, e.injectRadius, 0xff2d55);
   } else {
     e.injectTimer = boss ? 1.2 : 1.0;
@@ -1787,7 +1890,9 @@ function spawnBoss(kind) {
   el.bossBar.classList.remove('hidden');
   showBanner('\u26a0 OVERLORD INBOUND', 'ROOT ACCESS DETECTED \u2014 EMP OR PATCH NOW', true);
   addLog('\u26a0 OVERLORD INBOUND \u2014 it rewrites up to 2 towers per cast', 'bad');
-  Audio.alarm();
+  spawnPulse(e.mesh.position, 6, 0xff2d7a);
+  spawnParticles(e.mesh.position, 16, fxMats.red, 1.8, 0.7);
+  Audio.bossSpawn();
   return e;
 }
 
@@ -1875,7 +1980,7 @@ function setBuild(type) {
   rangeRing.visible = false;
   if (type) {
     Audio.ui();
-    setHint('CLICK A CELL TO DEPLOY ' + TOWER_TYPES[type].name + '  ·  ESC TO CANCEL');
+    setHint('CLICK A FREE CELL NEXT TO THE PATH TO DEPLOY ' + TOWER_TYPES[type].name + '  ·  ESC TO CANCEL', state.towersBuilt === 0);
   }
 }
 
@@ -2004,6 +2109,11 @@ function tryPlaceAt(col, row) {
   tower.buildT = 0;
   spawnParticles(tower.mesh.position, 8, fxMats.cyan, 1, 0.6);
   Audio.place();
+  if (state.towersBuilt === 1) {
+    hintSticky = false;
+    hintTimer = 0;
+    el.hint.classList.remove('show');
+  }
   syncUI();
   if (state.credits < def.cost) clearBuild();
 }
@@ -2032,11 +2142,13 @@ function showBanner(title, sub, danger) {
 }
 
 let hintTimer = 0;
+let hintSticky = false;
 
-function setHint(text) {
+function setHint(text, sticky = false) {
   el.hint.textContent = text;
   el.hint.classList.add('show');
   hintTimer = 2.6;
+  hintSticky = !!sticky;
 }
 
 function syncUI() {
@@ -2355,6 +2467,7 @@ window.addEventListener('keydown', (e) => {
     selectTower(null);
     el.hint.classList.remove('show');
     hintTimer = 0;
+    hintSticky = false;
     syncUI();
     return;
   }
@@ -2414,6 +2527,7 @@ function winGame() {
   state.over = true;
   state.won = true;
   state.paused = false;
+  Audio.stopAmbient();
   clearWorld();
   el.pauseBadge.classList.add('hidden');
   el.towerPanel.classList.add('hidden');
@@ -2433,6 +2547,7 @@ function loseGame() {
   state.over = true;
   state.won = false;
   state.paused = false;
+  Audio.stopAmbient();
   clearWorld();
   el.pauseBadge.classList.add('hidden');
   el.towerPanel.classList.add('hidden');
@@ -2456,12 +2571,14 @@ function fillEndStats() {
 
 el.playBtn.addEventListener('click', () => {
   Audio.init();
+  Audio.startAmbient();
   Audio.ui();
   state.running = true;
+  hintSticky = true;
   el.startScreen.classList.add('hidden');
   showBanner('GRIDFALL', 'DEPLOY AGENTS · START WAVE 1', false);
   syncUI();
-  setTimeout(() => setHint('PRESS 1/2/3 TO PICK A TOWER, THEN CLICK A CELL'), 300);
+  setTimeout(() => setHint('PRESS 1-4 TO PICK A TOWER, THEN CLICK A FREE CELL NEXT TO THE PATH', true), 300);
 });
 
 el.restartBtn.addEventListener('click', () => window.location.reload());
@@ -2470,11 +2587,37 @@ el.restartBtn.addEventListener('click', () => window.location.reload());
 
 const clock = new THREE.Clock();
 
+/* runs even while paused so towers placed/upgraded in pause reach full size */
+function updateBuildPop(dt) {
+  for (const t of towers) {
+    if (t.buildT < 1) {
+      t.buildT = Math.min(1, t.buildT + dt * 4);
+      const ease = 1 - Math.pow(1 - t.buildT, 3);
+      const sc = t.baseScale * (0.4 + 0.6 * ease);
+      t.mesh.scale.setScalar(t.buildT >= 1 ? t.baseScale : sc);
+    }
+  }
+}
+
+let bossPulseTimer = 0;
+
 function update(dt) {
   state.elapsed += dt;
 
   updateWave(dt);
   updateEnemies(dt);
+
+  /* periodic low pulse while the boss is alive */
+  if (bossEnemy && bossEnemy.alive) {
+    bossPulseTimer -= dt;
+    if (bossPulseTimer <= 0) {
+      bossPulseTimer = 1.8;
+      Audio.bossPulse();
+      spawnPulse(bossEnemy.mesh.position, 2.3, 0xff2d7a);
+    }
+  } else {
+    bossPulseTimer = 0;
+  }
 
   for (let i = 0; i < towers.length; i++) updateTower(towers[i], dt);
 
@@ -2487,15 +2630,7 @@ function update(dt) {
     }
   }
 
-  /* tower build pop */
-  for (const t of towers) {
-    if (t.buildT < 1) {
-      t.buildT = Math.min(1, t.buildT + dt * 4);
-      const ease = 1 - Math.pow(1 - t.buildT, 3);
-      const s = t.baseScale * (0.4 + 0.6 * ease);
-      t.mesh.scale.setScalar(t.buildT >= 1 ? t.baseScale : s);
-    }
-  }
+  updateBuildPop(dt);
 
   /* particles */
   for (const p of particles) {
@@ -2565,6 +2700,7 @@ function animate() {
     /* keep ambient motion alive while paused/menus */
     coreOrb.rotation.y += raw * 0.35;
     coreRing.rotation.z += raw * 0.3;
+    updateBuildPop(raw);
   }
 
   updateGhost();
@@ -2587,7 +2723,9 @@ function animate() {
   }
   if (hintTimer > 0) {
     hintTimer -= raw;
-    if (hintTimer <= 0) el.hint.classList.remove('show');
+    if (hintTimer <= 0 && !(hintSticky && state.towersBuilt === 0 && state.running && !state.over)) {
+      el.hint.classList.remove('show');
+    }
   }
   if (damageFlashTimer > 0) {
     damageFlashTimer -= raw;
