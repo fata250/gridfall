@@ -87,7 +87,7 @@ const TOWER_TYPES = {
     desc: 'no damage · +50% resist aura · cleanses'
   },
   rover: {
-    name: 'ROVER', cost: 110, range: 4.0, damage: 7, rate: 0.42,
+    name: 'ROVER', cost: 90, range: 4.0, damage: 9, rate: 0.42,
     color: 0xc86bff, splash: 0, slow: 0, hotkey: '5', mobile: true, moveSpeed: 3.4,
     desc: 'mobile · click it, then a free cell to move'
   }
@@ -121,7 +121,7 @@ const ENEMY_TYPES = {
   sprinter: { name: 'SPRINTER', hp: 39,  speed: 4.4,  reward: 5,  coreDamage: 6,  color: 0xff4fa0, barColor: '#ff4fa0' },
   tank:     { name: 'TANK',     hp: 345, speed: 1.35, reward: 16, coreDamage: 22, color: 0xff5b4a, barColor: '#ff5b4a' },
   spammer:  { name: 'SPAMMER',  hp: 120, speed: 2.2,  reward: 10, coreDamage: 12, color: 0x8bff6a, barColor: '#8bff6a' },
-  aegis:    { name: 'AEGIS',    hp: 165, speed: 1.9,  reward: 12, coreDamage: 14, color: 0x3da9ff, barColor: '#3da9ff', shield: 60 },
+  aegis:    { name: 'AEGIS',    hp: 115, speed: 1.9,  reward: 12, coreDamage: 14, color: 0x3da9ff, barColor: '#3da9ff', shield: 30 }, /* phase 25: weakened — Mica: survived 7 towers on L4 */
   splitter: { name: 'SPLITTER', hp: 105, speed: 2.3,  reward: 9,  coreDamage: 10, color: 0x2ee6c8, barColor: '#2ee6c8', splits: 2 },
   overlord: {
     /* Boss balance fix (2026-12-15), evidence-anchored: at 1500 effective HP
@@ -4143,8 +4143,7 @@ rangeRing.visible = false;
 scene.add(rangeRing);
 
 function setBuild(type) {
-  state.empArmed = false;
-  empRing.visible = false; /* setBuild only runs from input, after empRing exists */
+  disarmEmp();
   state.buildType = type;
   state.selectedTower && selectTower(null);
   shopCards.forEach((c) => c.classList.toggle('selected', c.dataset.type === type));
@@ -4346,7 +4345,7 @@ function setHint(text, sticky = false) {
   const gen = ++hintGen;
   setTimeout(() => {
     if (gen !== hintGen) return;
-    if (hintSticky && state.towersBuilt === 0 && state.running && !state.over) return;
+    if (hintSticky && ((state.towersBuilt === 0 && state.running && !state.over) || state.empArmed)) return;
     el.hint.classList.remove('show');
     hintTimer = 0;
   }, 2650);
@@ -4358,9 +4357,21 @@ function clearHint(prefix) {
   if (prefix && !el.hint.textContent.startsWith(prefix)) return;
   hintGen++; /* invalidate any pending expiry for the cleared hint */
   el.hint.classList.remove('show');
+  el.hint.textContent = '';
   hintTimer = 0;
   hintDeadline = 0;
   hintSticky = false;
+}
+
+/* phase 25: one way to disarm EMP so its prompt can never outlive the
+   armed state (Mica: prompt stuck after use). Every path that ends EMP
+   targeting — fire, toggle, Escape, right-click, build mode, game end —
+   goes through here, and animate() enforces the invariant each frame. */
+const EMP_HINT = 'EMP ARMED — CLICK A SPOT TO STUN ENEMIES THERE · ESC TO CANCEL';
+function disarmEmp() {
+  state.empArmed = false;
+  try { empRing.visible = false; } catch (e) { /* empRing not built yet */ }
+  clearHint('EMP ARMED');
 }
 
 /* ================= phase 22: first-play tutorial =================
@@ -4638,19 +4649,16 @@ function armEmp() {
   state.empArmed = !state.empArmed;
   if (state.empArmed) {
     clearBuild(); selectTower(null);
-    setHint('EMP ARMED — CLICK A SPOT TO STUN ENEMIES THERE · ESC TO CANCEL');
+    setHint(EMP_HINT, true); /* sticky while armed; disarmEmp clears it */
     Audio.ui();
   } else {
-    empRing.visible = false;
-    clearHint(); /* EMP hint must never linger */
+    disarmEmp();
   }
   syncUI();
 }
 
 function castEmp(point) {
-  state.empArmed = false;
-  empRing.visible = false;
-  clearHint(); /* EMP hint must never linger */
+  disarmEmp();
   state.empCd = ABILITIES.emp.cd;
   const r2 = ABILITIES.emp.radius * ABILITIES.emp.radius;
   let hit = 0;
@@ -4841,8 +4849,7 @@ let downX = 0, downY = 0, downValid = false;
 
 canvas.addEventListener('pointerdown', (e) => {
   if (e.button === 2) {
-    state.empArmed = false;
-    empRing.visible = false;
+    disarmEmp();
     clearBuild();
     selectTower(null);
     clearHint();
@@ -4978,8 +4985,7 @@ function handleEscape(e, isKeyup) {
      build mode and tower selection — whatever combination is active;
      with nothing to cancel it unpauses instead */
   const hadSelection = state.empArmed || state.buildType || state.selectedTower;
-  state.empArmed = false;
-  empRing.visible = false;
+  disarmEmp();
   clearBuild();
   selectTower(null);
   if (!hadSelection && state.paused) state.paused = false;
@@ -5058,6 +5064,7 @@ function clearWorld() {
 }
 
 function winGame() {
+  disarmEmp(); clearHint(); hideBanner();
   state.over = true;
   state.won = true;
   state.paused = false;
@@ -5096,6 +5103,7 @@ function winGame() {
 
 function loseGame() {
   if (state.over) return;
+  disarmEmp(); clearHint(); hideBanner();
   state.over = true;
   state.won = false;
   state.paused = false;
@@ -5135,7 +5143,7 @@ el.playBtn.addEventListener('click', () => {
   window.focus();
   el.startScreen.classList.add('hidden');
   if (LEVEL_ID === 4) {
-    showBanner('LEVEL 4 \u2014 CROSSFIRE', 'PRESS 1-4 TO PICK A TOWER, THEN CLICK A FREE CELL NEXT TO THE PATH', false);
+    showBanner('LEVEL 4 \u2014 CROSSFIRE', 'PRESS 1-5 TO PICK A TOWER, THEN CLICK A FREE CELL NEXT TO THE PATH', false);
     syncUI();
     setTimeout(() => { if (!state.buildType && !state.empArmed && state.towersBuilt === 0) setHint("CROSSFIRE: one cluster can't cover the right side \u2014 guard the core corner too.", true); }, 300);
   } else {
@@ -5144,7 +5152,7 @@ el.playBtn.addEventListener('click', () => {
     /* phase 22: first-time L1 players get the guided build spot instead
        of the generic hint; returning players keep the hint as before */
     if (!startTutorial()) {
-      setTimeout(() => { if (!state.buildType && !state.empArmed && state.towersBuilt === 0) setHint('PRESS 1-4 TO PICK A TOWER, THEN CLICK A FREE CELL NEXT TO THE PATH', true); }, 300);
+      setTimeout(() => { if (!state.buildType && !state.empArmed && state.towersBuilt === 0) setHint('PRESS 1-5 TO PICK A TOWER, THEN CLICK A FREE CELL NEXT TO THE PATH', true); }, 300);
     }
   }
 });
@@ -5329,8 +5337,14 @@ function animate() {
 
   /* timers */
   if (bannerDeadline && performance.now() >= bannerDeadline) hideBanner();
+  /* EMP prompt invariant: visible only while armed, never after */
+  if (!state.empArmed && el.hint.textContent.startsWith('EMP ARMED')) clearHint('EMP ARMED');
+  if (state.empArmed && state.running && !state.over &&
+      !(el.hint.classList.contains('show') && el.hint.textContent.startsWith('EMP ARMED'))) {
+    el.hint.textContent = EMP_HINT; el.hint.classList.add('show');
+  }
   if (hintDeadline && performance.now() >= hintDeadline &&
-      !(hintSticky && state.towersBuilt === 0 && state.running && !state.over)) {
+      !(hintSticky && ((state.towersBuilt === 0 && state.running && !state.over) || state.empArmed))) {
     el.hint.classList.remove('show');
     hintTimer = 0;
     hintDeadline = 0;
