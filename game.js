@@ -89,7 +89,7 @@ const TOWER_TYPES = {
   rover: {
     name: 'ROVER', cost: 90, range: 4.0, damage: 9, rate: 0.42,
     color: 0xc86bff, splash: 0, slow: 0, hotkey: '5', mobile: true, moveSpeed: 3.4,
-    desc: 'mobile · click it, then a free cell to move'
+    desc: 'mobile · routes around the track'
   }
 };
 
@@ -2992,7 +2992,8 @@ function createTower(type, col, row) {
     shieldMat,
     auraRing,
     wheels: vis.wheels || [],
-    moveTarget: null,
+    moveTarget: null, /* current route waypoint (world x/z) */
+    movePath: [],     /* queued route cells [{col,row,x,z}], never on the track */
     heading: 0,
     range: def.range,
     damage: def.damage,
@@ -3039,6 +3040,7 @@ function createTower(type, col, row) {
 
 function removeTower(tower) {
   tower.moveTarget = null;
+  tower.movePath = [];
   scene.remove(tower.mesh);
   towerAt.delete(tower.col + ',' + tower.row);
   const i = towers.indexOf(tower);
@@ -3211,45 +3213,135 @@ function flipFire(tower, dt) {
   if (state.coreHp <= 0) loseGame();
 }
 
-/* ROVER movement: destination cell is reserved in towerAt the moment the
-   order is given, so nothing can build on it and no other unit takes it.
-   It drives in a straight line and keeps firing while moving. */
+/* ROVER movement (phase 26): Ramzi — the Rover must not drive over the
+   track ("saka"). It pathfinds cell-to-cell with BFS over free ground,
+   avoiding every path cell and every occupied cell, and drives the route
+   waypoint by waypoint. The destination cell is reserved in towerAt the
+   moment the order is given, so nothing can build on it. It keeps firing
+   while moving (updateTower firing logic is untouched). If no route
+   exists the order is refused and the Rover stays put. */
+function roverCellOf(tower) {
+  /* nearest cell to the Rover's physical position; while driving a route
+     this is always one of the route's own (off-track) cells */
+  return [
+    Math.min(COLS - 1, Math.max(0, Math.round(tower.mesh.position.x / CELL + (COLS - 1) / 2))),
+    Math.min(ROWS - 1, Math.max(0, Math.round(tower.mesh.position.z / CELL + (ROWS - 1) / 2)))
+  ];
+}
+
+function findRoverRoute(tower, col, row) {
+  if (col < 0 || row < 0 || col >= COLS || row >= ROWS) return null;
+  if (pathCells.has(col + ',' + row)) return null;
+  const occupant = towerAt.get(col + ',' + row);
+  if (occupant && occupant !== tower) return null;
+  const [sc, sr] = roverCellOf(tower);
+  if (pathCells.has(sc + ',' + sr)) return null; /* should never happen */
+  const key = (c, r) => c + ',' + r;
+  const prev = new Map([[key(sc, sr), null]]);
+  const queue = [[sc, sr]];
+  for (let qi = 0; qi < queue.length; qi++) {
+    const [c, r] = queue[qi];
+    if (c === col && r === row) break;
+    for (const [dc, dr] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const nc = c + dc, nr = r + dr;
+      if (nc < 0 || nr < 0 || nc >= COLS || nr >= ROWS) continue;
+      if (prev.has(key(nc, nr))) continue;
+      if (pathCells.has(key(nc, nr))) continue; /* never cross the track */
+      const occ = towerAt.get(key(nc, nr));
+      if (occ && occ !== tower) continue; /* never drive through a tower */
+      prev.set(key(nc, nr), [c, r]);
+      queue.push([nc, nr]);
+    }
+  }
+  if (!prev.has(key(col, row))) return null;
+  const cells = [];
+  let cur = [col, row];
+  while (cur) {
+    cells.push(cur);
+    cur = prev.get(key(cur[0], cur[1]));
+  }
+  cells.reverse();
+  /* drop the start cell unless it is also the destination (drive back to
+     its centre); every remaining cell is off-track and unoccupied */
+  const route = (cells.length > 1 ? cells.slice(1) : cells).map(([c, r]) => {
+    const p = cellToWorld(c, r);
+    return { col: c, row: r, x: p.x, z: p.z };
+  });
+  return route;
+}
+
 function orderRoverMove(tower, col, row) {
   if (!tower || !tower.def.mobile) return false;
-  if (col === tower.col && row === tower.row) { tower.moveTarget = null; return true; }
+  /* already heading to (or parked on) that exact cell: keep going */
+  if (col === tower.col && row === tower.row) return true;
   if (!canBuildAt(col, row)) return false;
+  const route = findRoverRoute(tower, col, row);
+  if (!route) return false; /* no way around the track: refuse, stay put */
   towerAt.delete(tower.col + ',' + tower.row);
   tower.col = col;
   tower.row = row;
   towerAt.set(col + ',' + row, tower);
-  const p = cellToWorld(col, row);
-  tower.moveTarget = { x: p.x, z: p.z };
+  tower.movePath = route;
+  tower.moveTarget = route[0] || null;
   return true;
 }
 
 function updateRoverMove(tower, dt) {
-  if (!tower.def.mobile || !tower.moveTarget) return;
+  if (!tower.def.mobile || !tower.movePath || tower.movePath.length === 0) return;
   if (tower.compromised && tower.compromiseKind === 'cease') return; /* injected: halted */
-  const dx = tower.moveTarget.x - tower.mesh.position.x;
-  const dz = tower.moveTarget.z - tower.mesh.position.z;
-  const dist = Math.hypot(dx, dz);
-  const step = tower.def.moveSpeed * dt;
-  if (dist <= step || dist < 0.02) {
-    tower.mesh.position.x = tower.moveTarget.x;
-    tower.mesh.position.z = tower.moveTarget.z;
-    tower.moveTarget = null;
-  } else {
-    tower.mesh.position.x += dx / dist * step;
-    tower.mesh.position.z += dz / dist * step;
+  let step = tower.def.moveSpeed * dt;
+  let drove = 0;
+  while (step > 0 && tower.movePath.length > 0) {
+    const wp = tower.movePath[0];
+    /* a tower built on our next route cell since the order: replan around
+       it; if the way is now fully blocked, stop where we are (off-track)
+       and take that cell as home instead of driving through anything */
+    const occ = towerAt.get(wp.col + ',' + wp.row);
+    if (occ && occ !== tower) {
+      const route = findRoverRoute(tower, tower.col, tower.row);
+      if (route && route.length > 0) {
+        tower.movePath = route;
+        continue;
+      }
+      const [hc, hr] = roverCellOf(tower);
+      towerAt.delete(tower.col + ',' + tower.row);
+      tower.col = hc;
+      tower.row = hr;
+      if (!towerAt.has(hc + ',' + hr)) towerAt.set(hc + ',' + hr, tower);
+      tower.movePath = [];
+      tower.moveTarget = null;
+      if (state.selectedTower === tower) {
+        setHint('ROVER BLOCKED \u2014 NO ROUTE AROUND THE PATH');
+        updatePanel();
+      }
+      break;
+    }
+    const dx = wp.x - tower.mesh.position.x;
+    const dz = wp.z - tower.mesh.position.z;
+    const dist = Math.hypot(dx, dz);
+    if (dist < 0.02) {
+      tower.mesh.position.x = wp.x;
+      tower.mesh.position.z = wp.z;
+      tower.movePath.shift();
+      continue;
+    }
+    const travel = Math.min(step, dist);
+    tower.mesh.position.x += dx / dist * travel;
+    tower.mesh.position.z += dz / dist * travel;
     const want = Math.atan2(dx, dz);
     let diff = want - tower.mesh.rotation.y;
     while (diff > Math.PI) diff -= Math.PI * 2;
     while (diff < -Math.PI) diff += Math.PI * 2;
     tower.mesh.rotation.y += diff * Math.min(1, dt * 5);
-    for (const w of tower.wheels) w.rotation.x += step / 0.24;
+    drove += travel;
+    step -= travel;
+    if (travel >= dist) tower.movePath.shift();
   }
+  if (drove > 0) for (const w of tower.wheels) w.rotation.x += drove / 0.24;
+  tower.moveTarget = tower.movePath[0] || null;
   if (state.selectedTower === tower) {
     rangeRing.position.set(tower.mesh.position.x, 0.36, tower.mesh.position.z);
+    if (!tower.moveTarget) updatePanel(); /* MOBILITY back to CLICK FREE CELL */
   }
 }
 
@@ -4229,7 +4321,7 @@ function updatePanel() {
     else if (d.slow) rows.push(`<div>SLOW <b>${Math.round(t.slow * 100)}% \u00b7 ${t.slowDur.toFixed(1)}s</b></div>`);
     else rows.push(`<div>TARGETS <b>1</b></div>`);
   }
-  if (d.mobile) rows.push(`<div>MOBILITY <b>${t.moveTarget ? 'MOVING' : 'CLICK FREE CELL'}</b></div>`);
+  if (d.mobile) rows.push(`<div>MOBILITY <b>${t.movePath && t.movePath.length ? 'MOVING' : 'CLICK FREE CELL'}</b></div>`);
   rows.push(`<div>RESIST <b style="color:${t.immune ? '#8dff9e' : (t.resist > BASE_RESIST ? '#8dff9e' : '#ffc25a')}">${resistLabel(t)}</b></div>`);
 
   let stateText = 'NOMINAL';
@@ -4772,7 +4864,7 @@ function updateGhost() {
     const sel = state.selectedTower;
     if (!state.buildType && sel && sel.def.mobile && inBounds && state.running && !state.over &&
         !(col === sel.col && row === sel.row)) {
-      const ok = canBuildAt(col, row);
+      const ok = canBuildAt(col, row) && !!findRoverRoute(sel, col, row);
       const p = cellToWorld(col, row);
       hoverMesh.visible = true;
       hoverMesh.position.set(p.x, 0.34, p.z);
@@ -4832,7 +4924,7 @@ function handleClick(clientX, clientY) {
       updatePanel();
     } else {
       Audio.error();
-      setHint('ROVER CANNOT MOVE THERE — PICK EMPTY GROUND OFF THE PATH');
+      setHint('ROVER CANNOT REACH THERE \u2014 NO ROUTE AROUND THE PATH');
     }
     return;
   }
