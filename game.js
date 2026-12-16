@@ -1907,8 +1907,38 @@ const state = {
   towersBuilt: 0,
   spammerWarned: false,
   elapsed: 0,
-  empCd: 0, overCd: 0, repairCd: 0, overUntil: -1, empArmed: false
+  empCd: 0, overCd: 0, repairCd: 0, overUntil: -1, empArmed: false,
+  usage: {}, adaptedType: null
 };
+
+/* phase 29: adaptive enemies — the swarm learns. Usage (damage dealt,
+   frost slow value, purifier cleanse/aura value) is tracked per wave; if one
+   tower type does >=45% of the work, next wave's enemies resist that type by
+   a capped 30%. Balanced builds trigger nothing. Recomputed every wave, so
+   diversifying sheds the adaptation. */
+const ADAPT_RESIST = 0.30;
+const ADAPT_SHARE = 0.45;
+function recordUsage(type, amount) {
+  if (!wave.active || !(amount > 0) || !TOWER_TYPES[type]) return;
+  state.usage[type] = (state.usage[type] || 0) + amount;
+}
+function computeAdaptation() {
+  let total = 0, top = null, topVal = 0;
+  for (const t of Object.keys(state.usage)) {
+    total += state.usage[t];
+    if (state.usage[t] > topVal) { topVal = state.usage[t]; top = t; }
+  }
+  state.usage = {};
+  state.adaptedType = (top && total >= 60 && topVal / total >= ADAPT_SHARE) ? top : null;
+  return state.adaptedType;
+}
+function adaptedLabel() {
+  if (!state.adaptedType) return '';
+  const name = TOWER_TYPES[state.adaptedType].name;
+  if (state.adaptedType === 'frost') return '-30% ' + name + ' SLOW';
+  if (state.adaptedType === 'purifier') return '-30% ' + name + ' AURA';
+  return '-30% ' + name + ' DMG';
+}
 
 const enemies = [];
 const towers = [];
@@ -2305,7 +2335,8 @@ function effectiveResist(tower) {
     const dx = tower.mesh.position.x - p.mesh.position.x;
     const dz = tower.mesh.position.z - p.mesh.position.z;
     if (dx * dx + dz * dz <= p.range * p.range) {
-      return Math.min(RESIST_CAP, tower.resist + PURIFIER_AURA_RESIST);
+      const aura = state.adaptedType === 'purifier' ? PURIFIER_AURA_RESIST * (1 - ADAPT_RESIST) : PURIFIER_AURA_RESIST;
+      return Math.min(RESIST_CAP, tower.resist + aura);
     }
   }
   return tower.resist;
@@ -2344,13 +2375,21 @@ function purifierPulse(tower) {
     const dz = t.mesh.position.z - tower.mesh.position.z;
     if (dx * dx + dz * dz > r2) continue;
     cleanseTower(t, true);
-    t.immuneUntil = state.elapsed + tower.immuneDuration;
+    t.immuneUntil = state.elapsed + tower.immuneDuration * (state.adaptedType === 'purifier' ? (1 - ADAPT_RESIST) : 1);
     t.shield.visible = true;
     spawnPulse(t.mesh.position, 1.6, 0x8dff9e);
     spawnParticles(t.mesh.position, 5, fxMats.shield, 0.7, 0.4);
     if (!count) firstName = t.def.name;
     count++;
   }
+  let covered = 0;
+  for (let i = 0; i < towers.length; i++) {
+    const t = towers[i];
+    const dx = t.mesh.position.x - tower.mesh.position.x;
+    const dz = t.mesh.position.z - tower.mesh.position.z;
+    if (dx * dx + dz * dz <= r2) covered++;
+  }
+  recordUsage('purifier', count * 45 + covered * 4);
   if (count === 1) addLog('\u26a1 Purifier cleansed ' + firstName, 'good');
   else if (count > 1) addLog('\u26a1 Purifier cleansed ' + count + ' towers', 'good');
 }
@@ -3115,6 +3154,8 @@ function flushDamageNumber(e, killing) {
 
 function damageEnemy(e, amount, source = 'sentry') {
   if (!e.alive) return;
+  if (source === state.adaptedType) amount *= (1 - ADAPT_RESIST);
+  recordUsage(source, amount);
   if (e.shield > 0) {
     const absorbed = Math.min(e.shield, amount);
     e.shield -= absorbed;
@@ -3413,8 +3454,10 @@ function updateTower(tower, dt) {
         const dx = e.mesh.position.x - tower.mesh.position.x;
         const dz = e.mesh.position.z - tower.mesh.position.z;
         if (dx * dx + dz * dz <= r2) {
+          const adaptMul = state.adaptedType === 'frost' ? (1 - ADAPT_RESIST) : 1;
           e.slowT = tower.slowDur;
-          e.slowAmount = tower.slow * e.slowFactor;
+          e.slowAmount = tower.slow * e.slowFactor * adaptMul;
+          recordUsage('frost', e.slowAmount * tower.slowDur * 8);
         }
       }
     }
@@ -4135,7 +4178,14 @@ function startWave() {
   wave.active = true;
   wave.bossAt = data.boss ? data.boss.at : 0;
   wave.bossPending = !!data.boss;
-  showBanner('WAVE ' + wave.index + '/' + WAVES_PER_LEVEL, wave.queue.length + ' HOSTILES INBOUND', false);
+  if (state.adaptedType) {
+    showBanner('\u26a0 ENEMIES ADAPTED', 'WAVE ' + wave.index + '/' + WAVES_PER_LEVEL +
+      ' \u00b7 RESISTANT TO ' + TOWER_TYPES[state.adaptedType].name +
+      ' (' + adaptedLabel() + ') \u2014 DIVERSIFY!', true);
+    addLog('\u26a0 Enemies adapted: ' + adaptedLabel() + ' this wave \u2014 diversify your towers', 'bad');
+  } else {
+    showBanner('WAVE ' + wave.index + '/' + WAVES_PER_LEVEL, wave.queue.length + ' HOSTILES INBOUND', false);
+  }
   Audio.waveStart();
   Audio.setWaveActive(true);
   syncUI();
@@ -4188,7 +4238,11 @@ function updateWave(dt) {
     const bonus = 25 + 8 * wave.index;
     state.credits += bonus;
     state.creditsEarned += bonus;
-    showBanner('WAVE CLEARED', '+' + bonus + ' CREDITS', false);
+    const adapted = computeAdaptation();
+    showBanner('WAVE CLEARED', '+' + bonus + ' CREDITS' +
+      (adapted ? ' \u00b7 NEXT WAVE: ' + adaptedLabel() : ''), !!adapted);
+    if (adapted) addLog('\u26a0 The swarm learned: next wave resists ' +
+      TOWER_TYPES[adapted].name + ' (' + adaptedLabel() + ') \u2014 diversify!', 'bad');
     Audio.waveClear();
     syncUI();
   }
@@ -4693,7 +4747,7 @@ function waveComposition(data) {
 }
 
 function updateWavePreview() {
-  const key = wave.index + ':' + wave.active + ':' + state.over + ':' + state.won;
+  const key = wave.index + ':' + wave.active + ':' + state.over + ':' + state.won + ':' + (state.adaptedType || '');
   if (lastUI.previewKey === key) return;
   lastUI.previewKey = key;
   let label;
@@ -4711,6 +4765,10 @@ function updateWavePreview() {
     const data = WAVE_TABLE[wave.index];
     label = 'NEXT \u2014 ' + waveComposition(data);
     danger = !!data.boss;
+  }
+  if (state.adaptedType && !state.over) {
+    label += ' \u00b7 \u26a0 ADAPTED ' + adaptedLabel();
+    danger = true;
   }
   if (lastUI.preview !== label) {
     lastUI.preview = label;
