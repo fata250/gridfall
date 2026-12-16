@@ -116,6 +116,8 @@ const ENEMY_TYPES = {
   sprinter: { name: 'SPRINTER', hp: 39,  speed: 4.4,  reward: 5,  coreDamage: 6,  color: 0xff4fa0, barColor: '#ff4fa0' },
   tank:     { name: 'TANK',     hp: 345, speed: 1.35, reward: 16, coreDamage: 22, color: 0xff5b4a, barColor: '#ff5b4a' },
   spammer:  { name: 'SPAMMER',  hp: 120, speed: 2.2,  reward: 10, coreDamage: 12, color: 0x8bff6a, barColor: '#8bff6a' },
+  aegis:    { name: 'AEGIS',    hp: 165, speed: 1.9,  reward: 12, coreDamage: 14, color: 0x3da9ff, barColor: '#3da9ff', shield: 60 },
+  splitter: { name: 'SPLITTER', hp: 105, speed: 2.3,  reward: 9,  coreDamage: 10, color: 0x2ee6c8, barColor: '#2ee6c8', splits: 2 },
   overlord: {
     /* Boss balance fix (2026-12-15), evidence-anchored: at 1500 effective HP
        Mica's real retest build dealt only ~194 damage (boss survived 1306/1500)
@@ -133,6 +135,15 @@ const ENEMY_TYPES = {
     injectEvery: 5.0, injectRadius: 7.5, injectMax: 2, slowFactor: 0.5
   }
 };
+
+/* phase 23: boss variety per level + new enemies AEGIS (shield) / SPLITTER */
+const BOSS_ABILITIES = {
+  1: { key: 'injector', label: 'INJECTOR', tint: 0x9b4dcc, desc: 'rewrites up to 2 towers per cast' },
+  2: { key: 'speed',    label: 'SPEED AURA', tint: 0xff8a2a, desc: 'allies near it move +35% faster' },
+  3: { key: 'shield',   label: 'SHIELD PHASES', tint: 0x3da9ff, desc: 'gains a shield at 66% and 33% HP' },
+  4: { key: 'all',      label: 'SPEED + SHIELD', tint: 0xff2d55, desc: 'speed aura, shield phases, faster injection' }
+};
+function bossAbility() { return BOSS_ABILITIES[LEVEL_ID] || BOSS_ABILITIES[1]; }
 
 /* rule patches — per-tower, one-time, real multipliers applied in the firing code */
 const BASE_RESIST = 0.15;
@@ -211,10 +222,10 @@ const LEVELS = {
     tagline: 'Double-bend switchback',
     waves: [
       { interval: 0.9, groups: [['runner', 9], ['sprinter', 3]] },
-      { interval: 0.8, groups: [['runner', 8], ['sprinter', 6], ['spammer', 2], ['tank', 1]] },
+      { interval: 0.8, groups: [['runner', 7], ['sprinter', 6], ['spammer', 2], ['tank', 1], ['aegis', 2]] },
       {
         interval: 0.62,
-        groups: [['runner', 7], ['sprinter', 6], ['spammer', 2], ['tank', 2]],
+        groups: [['runner', 6], ['sprinter', 6], ['spammer', 2], ['tank', 2], ['aegis', 2]],
         boss: { kind: 'overlord', at: 3.2, hp: 1050 }
       }
     ]
@@ -224,11 +235,11 @@ const LEVELS = {
     hpMul: 1.5, bossHp: 1200,
     tagline: 'Spiral in to the core',
     waves: [
-      { interval: 0.82, groups: [['runner', 10], ['sprinter', 6], ['spammer', 1]] },
-      { interval: 0.72, groups: [['runner', 10], ['sprinter', 8], ['tank', 2], ['spammer', 2]] },
+      { interval: 0.82, groups: [['runner', 9], ['sprinter', 6], ['spammer', 1], ['splitter', 2]] },
+      { interval: 0.72, groups: [['runner', 8], ['sprinter', 8], ['tank', 2], ['spammer', 2], ['aegis', 2], ['splitter', 2]] },
       {
         interval: 0.58,
-        groups: [['runner', 8], ['sprinter', 8], ['spammer', 2], ['tank', 2]],
+        groups: [['runner', 7], ['sprinter', 8], ['spammer', 2], ['tank', 2], ['aegis', 2], ['splitter', 2]],
         boss: { kind: 'overlord', at: 3.0, hp: 1200 }
       }
     ]
@@ -238,11 +249,11 @@ const LEVELS = {
     hpMul: 1.65, bossHp: 1400,
     tagline: 'Zigzag cross · build two clusters',
     waves: [
-      { interval: 0.78, groups: [['runner', 11], ['sprinter', 8], ['spammer', 1]] },
-      { interval: 0.66, groups: [['runner', 12], ['sprinter', 10], ['tank', 2], ['spammer', 2]] },
+      { interval: 0.78, groups: [['runner', 9], ['sprinter', 8], ['spammer', 1], ['aegis', 1], ['splitter', 3]] },
+      { interval: 0.66, groups: [['runner', 10], ['sprinter', 10], ['tank', 2], ['spammer', 2], ['aegis', 3], ['splitter', 3]] },
       {
         interval: 0.54,
-        groups: [['runner', 10], ['sprinter', 8], ['spammer', 2], ['tank', 2]],
+        groups: [['runner', 8], ['sprinter', 8], ['spammer', 2], ['tank', 2], ['aegis', 2], ['splitter', 3]],
         boss: { kind: 'overlord', at: 3.0, hp: 1400 }
       }
     ]
@@ -3035,7 +3046,29 @@ function flushDamageNumber(e, killing) {
 
 function damageEnemy(e, amount, source = 'sentry') {
   if (!e.alive) return;
+  if (e.shield > 0) {
+    const absorbed = Math.min(e.shield, amount);
+    e.shield -= absorbed;
+    amount -= absorbed;
+    if (e.shield <= 0) {
+      e.shield = 0;
+      if (e.anim && e.anim.shieldBubble) e.anim.shieldBubble.visible = false;
+      spawnPulse(e.mesh.position, 1.4, 0x3da9ff);
+      addLog('\u26e8 ' + e.def.name + ' shield broken', 'good');
+    }
+    if (amount <= 0) { e.dmgSource = source; return; }
+  }
   e.hp -= amount;
+  /* boss shield phases (L3/L4): trigger once per threshold */
+  if (e.def.boss && e.shieldPhases && e.shieldPhases.length && e.hp > 0 &&
+      e.hp <= e.maxHp * e.shieldPhases[0]) {
+    e.shieldPhases.shift();
+    e.shield = 180;
+    if (e.anim && e.anim.shieldBubble) e.anim.shieldBubble.visible = true;
+    spawnPulse(e.mesh.position, 3.2, 0x3da9ff);
+    showBanner('\u26a0 OVERLORD SHIELD', 'BREAK THE SHIELD TO DAMAGE IT', true);
+    addLog('\u26a0 OVERLORD raised a 180 shield', 'bad');
+  }
   e.dmgAccum = (e.dmgAccum || 0) + amount;
   e.dmgSource = source;
   if (e.hp <= 0) {
@@ -3254,8 +3287,8 @@ function createEnemyVisual(kind) {
   let bubble = null;
   let bubbleMat = null;
   const bodyMat = stdMat('en-' + kind, {
-    color: kind === 'overlord' ? 0x9b4dcc : def.color,
-    emissive: kind === 'overlord' ? 0x7a2fa8 : def.color,
+    color: kind === 'overlord' ? bossAbility().tint : def.color,
+    emissive: kind === 'overlord' ? bossAbility().tint : def.color,
     emissiveIntensity: kind === 'overlord' ? 0.85 : 0.72,
     roughness: 0.42, metalness: 0.35, flatShading: true
   });
@@ -3266,7 +3299,7 @@ function createEnemyVisual(kind) {
   const glowMat = stdMat('en-glow-' + kind, {
     color: 0xffffff, emissive: def.color, emissiveIntensity: 2.2, roughness: 0.25
   });
-  const anim = { rotors: [], rings: [], shards: null, signal: [], eyeMat: null, castScale: [] };
+  const anim = { rotors: [], rings: [], shards: null, signal: [], eyeMat: null, castScale: [], shieldBubble: null, auraRing: null, cores: [] };
   let barY = 1.6;
 
   const add = (parent, geoObj, mat, x, y, z, rx, ry, rz) => {
@@ -3438,7 +3471,61 @@ function createEnemyVisual(kind) {
     }
     group.add(shards);
     anim.shards = shards;
+    /* phase 23: shield bubble (L3/L4, hidden until a phase triggers) */
+    const bossBubble = new THREE.Mesh(
+      geo('en-boss-bubble', () => new THREE.SphereGeometry(2.85, 22, 16)),
+      new THREE.MeshBasicMaterial({ color: 0x3da9ff, transparent: true, opacity: 0.16, depthWrite: false, side: THREE.DoubleSide })
+    );
+    bossBubble.position.y = 1.55; bossBubble.visible = false; bossBubble.userData.noShadow = true;
+    group.add(bossBubble);
+    anim.shieldBubble = bossBubble;
+    /* phase 23: speed-aura ground ring (L2/L4) */
+    if (bossAbility().key === 'speed' || bossAbility().key === 'all') {
+      const aura = new THREE.Mesh(
+        geo('en-boss-aura', () => new THREE.RingGeometry(5.7, 6.0, 48)),
+        new THREE.MeshBasicMaterial({ color: 0xff8a2a, transparent: true, opacity: 0.4, depthWrite: false, side: THREE.DoubleSide })
+      );
+      aura.rotation.x = -Math.PI / 2; aura.position.y = 0.06; aura.userData.noShadow = true;
+      group.add(aura);
+      anim.auraRing = aura;
+    }
     barY = 4.1;
+  } else if (kind === 'aegis') {
+    /* blue shield carrier: armored hex hull inside a translucent bubble */
+    glowDisc(0.8, 0.3);
+    add(group, geo('en-aegis-hull', () => new THREE.CylinderGeometry(0.52, 0.66, 0.85, 6)), bodyMat, 0, 0.72, 0);
+    add(group, geo('en-aegis-top', () => new THREE.CylinderGeometry(0.3, 0.44, 0.3, 6)), darkMat, 0, 1.28, 0);
+    add(group, geo('en-aegis-eye', () => new THREE.BoxGeometry(0.44, 0.13, 0.08)), glowMat, 0, 0.82, 0.55);
+    const plateGeo = geo('en-aegis-plate', () => new THREE.BoxGeometry(0.55, 0.7, 0.1));
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      const pl = add(group, plateGeo, i % 2 ? darkMat : bodyMat, Math.sin(a) * 0.68, 0.72, Math.cos(a) * 0.68);
+      pl.rotation.y = a;
+    }
+    const bubble = new THREE.Mesh(
+      geo('en-aegis-bubble', () => new THREE.SphereGeometry(1.02, 18, 14)),
+      new THREE.MeshBasicMaterial({ color: 0x3da9ff, transparent: true, opacity: 0.22, depthWrite: false, side: THREE.DoubleSide })
+    );
+    bubble.position.y = 0.85; bubble.userData.noShadow = true;
+    group.add(bubble);
+    anim.shieldBubble = bubble;
+    const ring = add(group, geo('en-aegis-ring', () => new THREE.TorusGeometry(1.02, 0.035, 6, 32)), glowMat, 0, 0.85, 0, Math.PI / 2);
+    anim.rings.push({ obj: ring, speed: 1.2 });
+    barY = 2.25;
+  } else if (kind === 'splitter') {
+    /* teal twin-core carrier: two glowing cores that become Runners */
+    glowDisc(0.72, 0.3);
+    add(group, geo('en-split-hull', () => new THREE.OctahedronGeometry(0.62, 0)), bodyMat, 0, 0.78, 0).scale.y = 1.2;
+    for (const sx of [-1, 1]) {
+      const core = add(group, geo('en-split-core', () => new THREE.SphereGeometry(0.27, 12, 10)), glowMat, sx * 0.42, 0.95, 0.18);
+      anim.cores.push(core);
+      add(group, geo('en-split-fin', () => new THREE.BoxGeometry(0.08, 0.5, 0.4)), darkMat, sx * 0.62, 0.55, -0.3, 0, 0, sx * 0.4);
+    }
+    add(group, geo('en-split-eye', () => new THREE.SphereGeometry(0.13, 10, 8)),
+      stdMat('en-eye-white', { color: 0xffffff, emissive: 0xffffff, emissiveIntensity: 2.4 }), 0, 0.85, 0.55);
+    const ring = add(group, geo('en-split-ring', () => new THREE.TorusGeometry(0.85, 0.04, 6, 28)), glowMat, 0, 0.8, 0, Math.PI / 2.4, 0, 0.3);
+    anim.rings.push({ obj: ring, speed: -1.8 });
+    barY = 2.1;
   } else {
     /* spammer: broadcast drone — gyro ring, antenna dish, signal rings */
     glowDisc(0.62, 0.3);
@@ -3522,7 +3609,9 @@ function spawnEnemy(kind, hpOverride) {
     slowFactor: def.slowFactor || 1,
     injectRadius: def.injectRadius || INJECT_RADIUS,
     injectMax: def.injectMax || 1,
-    injectTimer: def.boss ? def.injectEvery : INJECT_MIN + Math.random() * (INJECT_MAX - INJECT_MIN),
+    shield: def.shield ? Math.round(def.shield * hpMul) : 0,
+    shieldPhases: (def.boss && (bossAbility().key === 'shield' || bossAbility().key === 'all')) ? [0.66, 0.33] : null,
+    injectTimer: def.boss ? (bossAbility().key === 'all' ? 4.2 : def.injectEvery) : INJECT_MIN + Math.random() * (INJECT_MAX - INJECT_MIN),
     injectWind: 0,
     injectTargets: [],
     alive: true,
@@ -3535,6 +3624,16 @@ function spawnEnemy(kind, hpOverride) {
   };
   enemies.push(enemy);
 
+  if (kind === 'aegis' && !state.aegisWarned) {
+    state.aegisWarned = true;
+    showBanner('\u26a0 AEGIS INBOUND', 'SHIELDED \u2014 BREAK ITS SHIELD FIRST', true);
+    addLog('\u26a0 AEGIS online: a shield absorbs the first hits', 'bad');
+  }
+  if (kind === 'splitter' && !state.splitterWarned) {
+    state.splitterWarned = true;
+    showBanner('\u26a0 SPLITTER INBOUND', 'IT SPLITS INTO RUNNERS WHEN KILLED', true);
+    addLog('\u26a0 SPLITTER online: killing it releases 2 Runners', 'bad');
+  }
   if (kind === 'spammer' && !state.spammerWarned) {
     state.spammerWarned = true;
     showBanner('\u26a0 INJECTION RISK', 'SPAMMERS ONLINE — PATCH YOUR TOWERS', true);
@@ -3544,9 +3643,16 @@ function spawnEnemy(kind, hpOverride) {
   return enemy;
 }
 
+const pendingSpawns = [];
 function killEnemy(e, reward) {
   if (!e.alive) return;
   e.alive = false;
+  if (reward && e.def.splits) {
+    for (let i = 0; i < e.def.splits; i++) {
+      pendingSpawns.push({ kind: 'runner', progress: Math.max(0, e.progress - 0.45 + i * 0.9) });
+    }
+    addLog('\u26a0 SPLITTER burst into ' + e.def.splits + ' Runners', 'bad');
+  }
   e.mesh.visible = false;
   if (reward) {
     state.credits += e.def.reward;
@@ -3607,6 +3713,14 @@ const tmpPos = new THREE.Vector3();
 const tmpDir = new THREE.Vector3();
 
 function updateEnemies(dt) {
+  /* splitter children spawn here, never mid-iteration in towerFire */
+  while (pendingSpawns.length) {
+    const ps = pendingSpawns.shift();
+    const child = spawnEnemy(ps.kind);
+    child.progress = Math.min(ps.progress, PATH_LENGTH - 0.01);
+  }
+  const auraBoss = (bossEnemy && bossEnemy.alive &&
+    (bossAbility().key === 'speed' || bossAbility().key === 'all')) ? bossEnemy : null;
   for (let i = 0; i < enemies.length; i++) {
     const e = enemies[i];
     if (!e.alive) continue;
@@ -3625,7 +3739,13 @@ function updateEnemies(dt) {
       e.barEl.style.borderColor = stunned ? 'rgba(79,230,255,0.95)' : 'rgba(255,255,255,0.55)';
     }
     const slowMul = e.slowT > 0 ? 1 - e.slowAmount : 1;
-    e.speedNow = stunned ? 0 : e.baseSpeed * e.speedMul * slowMul;
+    let auraMul = 1;
+    if (auraBoss && e !== auraBoss) {
+      const adx = e.mesh.position.x - auraBoss.mesh.position.x;
+      const adz = e.mesh.position.z - auraBoss.mesh.position.z;
+      if (adx * adx + adz * adz <= 36) auraMul = 1.35;
+    }
+    e.speedNow = stunned ? 0 : e.baseSpeed * e.speedMul * slowMul * auraMul;
     e.progress += e.speedNow * dt;
 
     if (e.progress >= PATH_LENGTH) {
@@ -3666,6 +3786,10 @@ function updateEnemies(dt) {
         sig.mat.opacity = (1 - k) * (cast ? 0.85 : 0.42);
         sig.mat.color.setHex(cast ? 0xff2d55 : e.def.color);
       }
+      for (let r = 0; r < (e.anim.cores || []).length; r++) {
+        e.anim.cores[r].scale.setScalar(1 + Math.sin(t * 7 + e.phase + r * 2.1) * 0.18);
+      }
+      if (e.anim.auraRing) e.anim.auraRing.material.opacity = 0.3 + Math.sin(t * 4) * 0.14;
       if (e.anim.eyeMat) {
         e.anim.eyeMat.emissiveIntensity = cast
           ? 3.6 + Math.sin(t * 24) * 1.2
@@ -3702,7 +3826,7 @@ function updateSpammerInjection(e, dt) {
         resolveInjection(e.injectTargets[i], boss ? OVERLORD_MESSAGES : INJECT_MESSAGES);
       }
       e.injectTargets.length = 0;
-      e.injectTimer = boss ? e.def.injectEvery : INJECT_MIN + Math.random() * (INJECT_MAX - INJECT_MIN);
+      e.injectTimer = boss ? (bossAbility().key === 'all' ? 4.2 : e.def.injectEvery) : INJECT_MIN + Math.random() * (INJECT_MAX - INJECT_MIN);
       if (e.bubble) {
         e.bubble.scale.set(1.15, 1.15, 1);
         e.bubbleMat.color.setHex(0xffffff);
@@ -3801,12 +3925,13 @@ function spawnBoss(kind, hpOverride) {
   lastUI.bossHp = null;
   /* phase 7: every level's wave 3 is a boss wave; L4 gets the campaign-finale wording */
   const finale = LEVEL_ID >= MAX_LEVELS;
+  const ab = bossAbility();
   if (finale) {
-    showBanner('\u26a0 FINAL OVERLORD', 'CAMPAIGN FINALE \u2014 EMP OR PATCH NOW', true);
-    addLog('\u26a0 FINAL OVERLORD \u2014 ' + e.maxHp + ' HP, rewrites up to 2 towers per cast', 'bad');
+    showBanner('\u26a0 FINAL OVERLORD', ab.label + ' \u2014 EMP OR PATCH NOW', true);
+    addLog('\u26a0 FINAL OVERLORD \u2014 ' + e.maxHp + ' HP, ' + ab.desc, 'bad');
   } else {
-    showBanner('\u26a0 OVERLORD INBOUND', 'LEVEL ' + LEVEL_ID + ' BOSS \u2014 EMP OR PATCH NOW', true);
-    addLog('\u26a0 OVERLORD INBOUND \u2014 ' + e.maxHp + ' HP, rewrites up to 2 towers per cast', 'bad');
+    showBanner('\u26a0 OVERLORD INBOUND', ab.label + ' \u2014 EMP OR PATCH NOW', true);
+    addLog('\u26a0 OVERLORD INBOUND \u2014 ' + e.maxHp + ' HP, ' + ab.desc, 'bad');
   }
   spawnPulse(e.mesh.position, 6, 0xff2d7a);
   spawnParticles(e.mesh.position, 16, fxMats.red, 1.8, 0.7);
@@ -4321,7 +4446,7 @@ function syncUI() {
 /* compact composition summary for the wave preview chip */
 function waveComposition(data) {
   const parts = data.groups.map(([kind, n]) => n + ' ' + ENEMY_TYPES[kind].name);
-  if (data.boss) parts.push('\u26a0 ' + ENEMY_TYPES[data.boss.kind].name);
+  if (data.boss) parts.push('\u26a0 ' + ENEMY_TYPES[data.boss.kind].name + ' (' + bossAbility().label + ')');
   return parts.join(' \u00b7 ');
 }
 
