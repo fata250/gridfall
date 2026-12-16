@@ -193,7 +193,7 @@ const COMPROMISE_LABEL = {
 const LEVELS = {
   1: {
     id: 1, name: 'SERPENTINE', mapId: 1, startCredits: 320,
-    hpMul: 1.0, bossHp: 900,
+    hpMul: 1.0, bossHp: 720,
     tagline: 'Serpentine lanes',
     waves: [
       { interval: 0.9,  groups: [['runner', 8]] },
@@ -201,7 +201,7 @@ const LEVELS = {
       {
         interval: 0.7,
         groups: [['runner', 7], ['sprinter', 6], ['tank', 2], ['spammer', 1]],
-        boss: { kind: 'overlord', at: 3.5, hp: 900 }
+        boss: { kind: 'overlord', at: 3.5, hp: 720 }
       }
     ]
   },
@@ -2895,6 +2895,11 @@ function createTower(type, col, row) {
     const auraFill = new THREE.Mesh(new THREE.CircleGeometry(1, 72),
       new THREE.MeshBasicMaterial({ color: 0x35dd62, transparent: true, opacity: 0.06, side: THREE.DoubleSide, depthWrite: false }));
     auraFill.position.z = -0.01;
+    /* the aura disc must never intercept clicks: it spans the whole range,
+       so raycast picking would reselect the Purifier instead of building
+       on any free cell inside the aura (found in 2026-12-16 playtest) */
+    auraOutline.raycast = () => {};
+    auraFill.raycast = () => {};
     auraRing.add(auraOutline); auraRing.add(auraFill);
     auraRing.rotation.x = -Math.PI / 2;
     auraRing.position.y = 0.14;
