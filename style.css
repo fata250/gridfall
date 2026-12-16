@@ -981,6 +981,7 @@ html, body {
 .shop-card[data-type="cannon"]   { --accent: #ffa53d; }
 .shop-card[data-type="frost"]    { --accent: #a8e6ff; }
 .shop-card[data-type="purifier"] { --accent: #8dff9e; }
+.shop-card[data-type="rover"]    { --accent: #c86bff; }
 .shop-icon {
   grid-area: icon; align-self: center;
   width: 40px; height: 40px; display: grid; place-items: center;
