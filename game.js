@@ -193,7 +193,7 @@ const COMPROMISE_LABEL = {
 const LEVELS = {
   1: {
     id: 1, name: 'SERPENTINE', mapId: 1, startCredits: 320,
-    hpMul: 1.0, bossHp: 720,
+    hpMul: 1.0, bossHp: 600,
     tagline: 'Serpentine lanes',
     waves: [
       { interval: 0.9,  groups: [['runner', 8]] },
@@ -201,7 +201,7 @@ const LEVELS = {
       {
         interval: 0.7,
         groups: [['runner', 7], ['sprinter', 6], ['tank', 2], ['spammer', 1]],
-        boss: { kind: 'overlord', at: 3.5, hp: 720 }
+        boss: { kind: 'overlord', at: 3.5, hp: 600 }
       }
     ]
   },
@@ -3928,6 +3928,7 @@ function setBuild(type) {
 
 function clearBuild() {
   state.buildType = null;
+  clearHint('CLICK A FREE CELL'); /* deploy hint must not outlive build mode */
   shopCards.forEach((c) => c.classList.remove('selected'));
   Object.keys(ghosts).forEach((k) => { ghosts[k].group.visible = false; });
 }
@@ -3940,6 +3941,7 @@ function selectTower(tower) {
     return;
   }
   clearBuild();
+  clearHint('CLICK A FREE CELL');
   el.towerPanel.classList.remove('hidden');
   rangeRing.visible = true;
   rangeRing.position.set(tower.mesh.position.x, 0.36, tower.mesh.position.z);
@@ -4073,6 +4075,14 @@ function setText(node, key, value) {
 }
 
 let bannerTimer = 0;
+let bannerDeadline = 0;
+let bannerGen = 0;
+
+function hideBanner() {
+  bannerTimer = 0;
+  bannerDeadline = 0;
+  el.waveBanner.classList.add('hidden');
+}
 
 function showBanner(title, sub, danger) {
   el.waveBannerTitle.textContent = title;
@@ -4083,24 +4093,41 @@ function showBanner(title, sub, danger) {
   void el.waveBanner.offsetWidth;
   el.waveBanner.style.animation = '';
   bannerTimer = 2.4;
+  /* wall-clock expiry + timeout backup: frame-capped timers lingered for
+     many seconds at low FPS / throttled rAF (stale banners) */
+  bannerDeadline = performance.now() + 2400;
+  const gen = ++bannerGen;
+  setTimeout(() => { if (gen === bannerGen) hideBanner(); }, 2450);
 }
 
 let hintTimer = 0;
 let hintSticky = false;
+let hintDeadline = 0;
+let hintGen = 0;
 
 function setHint(text, sticky = false) {
   el.hint.textContent = text;
   el.hint.classList.add('show');
   hintTimer = 2.6;
   hintSticky = !!sticky;
+  hintDeadline = performance.now() + 2600;
+  const gen = ++hintGen;
+  setTimeout(() => {
+    if (gen !== hintGen) return;
+    if (hintSticky && state.towersBuilt === 0 && state.running && !state.over) return;
+    el.hint.classList.remove('show');
+    hintTimer = 0;
+  }, 2650);
 }
 
 /* clearHint(prefix): hide the hint now; with a prefix, only if the visible
    hint is that one (so firing EMP never erases a newer unrelated hint) */
 function clearHint(prefix) {
   if (prefix && !el.hint.textContent.startsWith(prefix)) return;
+  hintGen++; /* invalidate any pending expiry for the cleared hint */
   el.hint.classList.remove('show');
   hintTimer = 0;
+  hintDeadline = 0;
   hintSticky = false;
 }
 
@@ -4383,7 +4410,7 @@ function armEmp() {
     Audio.ui();
   } else {
     empRing.visible = false;
-    clearHint('EMP ARMED');
+    clearHint(); /* EMP hint must never linger */
   }
   syncUI();
 }
@@ -4391,7 +4418,7 @@ function armEmp() {
 function castEmp(point) {
   state.empArmed = false;
   empRing.visible = false;
-  clearHint('EMP ARMED');
+  clearHint(); /* EMP hint must never linger */
   state.empCd = ABILITIES.emp.cd;
   const r2 = ABILITIES.emp.radius * ABILITIES.emp.radius;
   let hit = 0;
@@ -4677,25 +4704,44 @@ el.muteBtn.addEventListener('click', () => {
 });
 
 /* keyboard — capture phase so Escape cancels reliably even when a panel
-   button has focus, before any focused-element handler sees the key */
+   button has focus, before any focused-element handler sees the key.
+   Escape is also bound on document + keyup as fallbacks (some embedded /
+   automation sessions delivered it unreliably); a short dedupe window
+   stops one physical press being handled twice (which would unpause). */
+let lastEscapeHandledAt = 0;
+let lastEscapeKeydownAt = -10000;
+function handleEscape(e, isKeyup) {
+  const now = performance.now();
+  /* keyup is only a fallback for a missed keydown: if this press's keydown
+     was handled (however slow the session), its keyup must not re-fire */
+  if (isKeyup && now - lastEscapeKeydownAt < 5000) return;
+  if (!isKeyup) lastEscapeKeydownAt = now;
+  if (now - lastEscapeHandledAt < 150) return;
+  lastEscapeHandledAt = now;
+  if (e) { e.preventDefault(); e.stopPropagation(); }
+  /* one Escape cancels every selection state at once — EMP targeting,
+     build mode and tower selection — whatever combination is active;
+     with nothing to cancel it unpauses instead */
+  const hadSelection = state.empArmed || state.buildType || state.selectedTower;
+  state.empArmed = false;
+  empRing.visible = false;
+  clearBuild();
+  selectTower(null);
+  if (!hadSelection && state.paused) state.paused = false;
+  if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+  clearHint();
+  hideBanner();
+  syncUI();
+}
+function isEscape(e) {
+  return e.key === 'Escape' || e.key === 'Esc' || e.code === 'Escape' || e.keyCode === 27 || e.which === 27;
+}
+window.addEventListener('keydown', (e) => { if (isEscape(e)) handleEscape(e); }, true);
+document.addEventListener('keydown', (e) => { if (isEscape(e)) handleEscape(e); }, true);
+window.addEventListener('keyup', (e) => { if (isEscape(e)) handleEscape(e, true); }, true);
+
 window.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' || e.code === 'Escape') {
-    e.preventDefault();
-    e.stopPropagation();
-    /* one Escape cancels every selection state at once — EMP targeting,
-       build mode and tower selection — whatever combination is active;
-       with nothing to cancel it unpauses instead */
-    const hadSelection = state.empArmed || state.buildType || state.selectedTower;
-    state.empArmed = false;
-    empRing.visible = false;
-    clearBuild();
-    selectTower(null);
-    if (!hadSelection && state.paused) state.paused = false;
-    if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
-    clearHint();
-    syncUI();
-    return;
-  }
+  if (isEscape(e)) return; /* handled above */
   if (!state.running) return;
   if (e.code === 'Space') {
     e.preventDefault();
@@ -4828,18 +4874,20 @@ el.playBtn.addEventListener('click', () => {
   Audio.ui();
   state.running = true;
   hintSticky = true;
+  if (document.body && document.body.focus) document.body.focus();
+  window.focus();
   el.startScreen.classList.add('hidden');
   if (LEVEL_ID === 4) {
     showBanner('LEVEL 4 \u2014 CROSSFIRE', 'PRESS 1-4 TO PICK A TOWER, THEN CLICK A FREE CELL NEXT TO THE PATH', false);
     syncUI();
-    setTimeout(() => setHint("CROSSFIRE: one cluster can't cover the right side \u2014 guard the core corner too.", true), 300);
+    setTimeout(() => { if (!state.buildType && !state.empArmed && state.towersBuilt === 0) setHint("CROSSFIRE: one cluster can't cover the right side \u2014 guard the core corner too.", true); }, 300);
   } else {
     showBanner('LEVEL ' + LEVEL_ID + ' \u2014 ' + LEVEL.name, 'DEPLOY AGENTS \u00b7 START WAVE 1', false);
     syncUI();
     /* phase 22: first-time L1 players get the guided build spot instead
        of the generic hint; returning players keep the hint as before */
     if (!startTutorial()) {
-      setTimeout(() => setHint('PRESS 1-4 TO PICK A TOWER, THEN CLICK A FREE CELL NEXT TO THE PATH', true), 300);
+      setTimeout(() => { if (!state.buildType && !state.empArmed && state.towersBuilt === 0) setHint('PRESS 1-4 TO PICK A TOWER, THEN CLICK A FREE CELL NEXT TO THE PATH', true); }, 300);
     }
   }
 });
@@ -5023,15 +5071,12 @@ function animate() {
   updateTutorial(raw);
 
   /* timers */
-  if (bannerTimer > 0) {
-    bannerTimer -= raw;
-    if (bannerTimer <= 0) el.waveBanner.classList.add('hidden');
-  }
-  if (hintTimer > 0) {
-    hintTimer -= raw;
-    if (hintTimer <= 0 && !(hintSticky && state.towersBuilt === 0 && state.running && !state.over)) {
-      el.hint.classList.remove('show');
-    }
+  if (bannerDeadline && performance.now() >= bannerDeadline) hideBanner();
+  if (hintDeadline && performance.now() >= hintDeadline &&
+      !(hintSticky && state.towersBuilt === 0 && state.running && !state.over)) {
+    el.hint.classList.remove('show');
+    hintTimer = 0;
+    hintDeadline = 0;
   }
   if (damageFlashTimer > 0) {
     damageFlashTimer -= raw;
