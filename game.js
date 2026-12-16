@@ -3904,6 +3904,7 @@ scene.add(rangeRing);
 
 function setBuild(type) {
   state.empArmed = false;
+  empRing.visible = false; /* setBuild only runs from input, after empRing exists */
   state.buildType = type;
   state.selectedTower && selectTower(null);
   shopCards.forEach((c) => c.classList.toggle('selected', c.dataset.type === type));
@@ -4083,6 +4084,15 @@ function setHint(text, sticky = false) {
   hintSticky = !!sticky;
 }
 
+/* clearHint(prefix): hide the hint now; with a prefix, only if the visible
+   hint is that one (so firing EMP never erases a newer unrelated hint) */
+function clearHint(prefix) {
+  if (prefix && !el.hint.textContent.startsWith(prefix)) return;
+  el.hint.classList.remove('show');
+  hintTimer = 0;
+  hintSticky = false;
+}
+
 function syncUI() {
   const hpPct = (state.coreHp / CORE_MAX_HP) * 100;
   setText(el.coreText, 'core', String(Math.ceil(state.coreHp)));
@@ -4248,6 +4258,9 @@ function armEmp() {
     clearBuild(); selectTower(null);
     setHint('EMP ARMED — CLICK A SPOT TO STUN ENEMIES THERE · ESC TO CANCEL');
     Audio.ui();
+  } else {
+    empRing.visible = false;
+    clearHint('EMP ARMED');
   }
   syncUI();
 }
@@ -4255,6 +4268,7 @@ function armEmp() {
 function castEmp(point) {
   state.empArmed = false;
   empRing.visible = false;
+  clearHint('EMP ARMED');
   state.empCd = ABILITIES.emp.cd;
   const r2 = ABILITIES.emp.radius * ABILITIES.emp.radius;
   let hit = 0;
@@ -4423,8 +4437,10 @@ let downX = 0, downY = 0, downValid = false;
 canvas.addEventListener('pointerdown', (e) => {
   if (e.button === 2) {
     state.empArmed = false;
+    empRing.visible = false;
     clearBuild();
     selectTower(null);
+    clearHint();
     return;
   }
   downX = e.clientX;
@@ -4537,27 +4553,23 @@ el.muteBtn.addEventListener('click', () => {
   syncUI();
 });
 
-/* keyboard */
+/* keyboard — capture phase so Escape cancels reliably even when a panel
+   button has focus, before any focused-element handler sees the key */
 window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' || e.code === 'Escape') {
     e.preventDefault();
-    /* phase 21: layered cancel — EMP targeting, then build, then selection,
-       then unpause. Bug fixed: EMP ring stayed visible after Escape because
-       only the pointermove handler hid it. */
-    if (state.empArmed) {
-      state.empArmed = false;
-      empRing.visible = false;
-    } else if (state.buildType) {
-      clearBuild();
-    } else if (state.selectedTower) {
-      selectTower(null);
-    } else if (state.paused) {
-      state.paused = false;
-    }
+    e.stopPropagation();
+    /* one Escape cancels every selection state at once — EMP targeting,
+       build mode and tower selection — whatever combination is active;
+       with nothing to cancel it unpauses instead */
+    const hadSelection = state.empArmed || state.buildType || state.selectedTower;
+    state.empArmed = false;
+    empRing.visible = false;
+    clearBuild();
+    selectTower(null);
+    if (!hadSelection && state.paused) state.paused = false;
     if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
-    el.hint.classList.remove('show');
-    hintTimer = 0;
-    hintSticky = false;
+    clearHint();
     syncUI();
     return;
   }
@@ -4589,7 +4601,7 @@ window.addEventListener('keydown', (e) => {
     Audio.init();
     startWave();
   }
-});
+}, true);
 
 /* ============================ 16. GAME FLOW ============================ */
 
