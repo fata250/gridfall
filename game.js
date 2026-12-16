@@ -1804,6 +1804,10 @@ const el = {
   ruleRow: document.getElementById('ruleRow'),
   sellBtn: document.getElementById('sellBtn'),
   hint: document.getElementById('hint'),
+  tutorialGuide: document.getElementById('tutorialGuide'),
+  tutorialTitle: document.getElementById('tutorialTitle'),
+  tutorialSub: document.getElementById('tutorialSub'),
+  tutorialSkip: document.getElementById('tutorialSkip'),
   damageFlash: document.getElementById('damageFlash'),
   startScreen: document.getElementById('startScreen'),
   endScreen: document.getElementById('endScreen'),
@@ -3767,6 +3771,7 @@ function buildWaveQueue(data) {
 
 function startWave() {
   if (!state.running || state.over || wave.active || wave.index >= WAVES_PER_LEVEL) return;
+  tutorialOnWaveStart();
   wave.index++;
   const data = WAVE_TABLE[wave.index - 1];
   wave.queue = buildWaveQueue(data);
@@ -4046,6 +4051,7 @@ function tryPlaceAt(col, row) {
     hintSticky = false;
     hintTimer = 0;
     el.hint.classList.remove('show');
+    tutorialOnBuild();
   }
   syncUI();
   if (state.credits < def.cost) clearBuild();
@@ -4091,6 +4097,118 @@ function clearHint(prefix) {
   el.hint.classList.remove('show');
   hintTimer = 0;
   hintSticky = false;
+}
+
+/* ================= phase 22: first-play tutorial =================
+   First entry into Level 1 only: pulse a good build cell ([5,6] covers
+   the first bend + the row-7 lane, ~5.95 units of path in Sentry range),
+   then point at START WAVE once the first tower is down. Done/skip/
+   timeout all set gridfall-tutorial-done so it never shows again. */
+const TUTORIAL_CELL = [5, 6];
+const tutorial = { step: 0, timer: 0, marker: null, ring: null, disc: null, arrow: null, beacon: null };
+const tutorialReduceMotion = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+
+function tutorialAlreadyDone() {
+  try { return window.localStorage.getItem('gridfall-tutorial-done') === '1'; } catch (e) { return false; }
+}
+
+function buildTutorialMarker() {
+  if (tutorial.marker) return;
+  const group = new THREE.Group();
+  const disc = new THREE.Mesh(new THREE.CircleGeometry(0.92, 40),
+    new THREE.MeshBasicMaterial({ color: 0x19c8ee, transparent: true, opacity: 0.42, side: THREE.DoubleSide, depthWrite: false }));
+  disc.rotation.x = -Math.PI / 2; disc.position.y = 0.42;
+  const ring = new THREE.Mesh(new THREE.RingGeometry(0.82, 1.0, 48),
+    new THREE.MeshBasicMaterial({ color: 0x9df3ff, transparent: true, opacity: 0.95, side: THREE.DoubleSide, depthWrite: false }));
+  ring.rotation.x = -Math.PI / 2; ring.position.y = 0.44;
+  const beacon = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.85, 3.4, 24, 1, true),
+    new THREE.MeshBasicMaterial({ color: 0x4fe6ff, transparent: true, opacity: 0.14, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending }));
+  beacon.position.y = 2.1;
+  const arrow = new THREE.Mesh(new THREE.ConeGeometry(0.42, 0.95, 4),
+    new THREE.MeshBasicMaterial({ color: 0xffc25a }));
+  arrow.rotation.x = Math.PI; arrow.rotation.y = Math.PI / 4; arrow.position.y = 2.6;
+  group.add(disc); group.add(ring); group.add(beacon); group.add(arrow);
+  const p = cellToWorld(TUTORIAL_CELL[0], TUTORIAL_CELL[1]);
+  group.position.set(p.x, 0, p.z);
+  group.visible = false;
+  scene.add(group);
+  tutorial.marker = group; tutorial.ring = ring; tutorial.disc = disc;
+  tutorial.arrow = arrow; tutorial.beacon = beacon;
+}
+
+/* returns true when the tutorial took over the opening guidance */
+function startTutorial() {
+  if (LEVEL_ID !== 1 || tutorialAlreadyDone() || state.towersBuilt > 0) return false;
+  buildTutorialMarker();
+  tutorial.step = 1;
+  tutorial.timer = 35;
+  tutorial.marker.visible = true;
+  el.tutorialTitle.textContent = 'BUILD YOUR FIRST TOWER HERE';
+  el.tutorialSub.textContent = 'Sentry selected — click the glowing cell';
+  el.tutorialGuide.classList.remove('hidden');
+  setBuild('sentry');
+  clearHint();
+  return true;
+}
+
+function finishTutorial() {
+  if (!tutorial.step) return;
+  tutorial.step = 0;
+  if (tutorial.marker) tutorial.marker.visible = false;
+  el.tutorialGuide.classList.add('hidden');
+  el.startWaveBtn.classList.remove('tutorial-pulse');
+  el.tutorialGuide.classList.remove('step-wave');
+  try { window.localStorage.setItem('gridfall-tutorial-done', '1'); } catch (e) { /* ignore */ }
+}
+
+function tutorialOnBuild() {
+  if (tutorial.step !== 1) return;
+  tutorial.step = 2;
+  if (tutorial.marker) tutorial.marker.visible = false;
+  el.tutorialTitle.textContent = 'NOW START THE WAVE';
+  el.tutorialSub.textContent = 'Press START WAVE (or Enter) when ready — build more anytime';
+  el.startWaveBtn.classList.add('tutorial-pulse');
+  el.tutorialGuide.classList.add('step-wave');
+}
+
+function tutorialOnWaveStart() {
+  if (tutorial.step) finishTutorial();
+}
+
+if (el.tutorialSkip) el.tutorialSkip.addEventListener('click', () => { Audio.init(); Audio.ui(); finishTutorial(); });
+
+const tutorialProj = new THREE.Vector3();
+function updateTutorial(raw) {
+  if (!tutorial.step) return;
+  if (state.over) { finishTutorial(); return; }
+  if (state.running && !state.paused) {
+    tutorial.timer -= raw;
+    if (tutorial.timer <= 0) { finishTutorial(); return; }
+  }
+  const t = state.elapsed;
+  const amp = tutorialReduceMotion ? 0 : 1;
+  if (tutorial.step === 1) {
+    const pulse = 1 + Math.sin(t * 5) * 0.13 * amp;
+    tutorial.ring.scale.setScalar(pulse);
+    tutorial.ring.material.opacity = 0.75 + Math.sin(t * 5) * 0.25 * amp;
+    tutorial.disc.material.opacity = 0.36 + Math.sin(t * 5) * 0.14 * amp;
+    tutorial.beacon.material.opacity = 0.11 + Math.sin(t * 3.2) * 0.05 * amp;
+    tutorial.arrow.position.y = 2.6 + Math.sin(t * 4.2) * 0.28 * amp;
+    tutorial.arrow.rotation.y += raw * 1.6 * amp;
+    const sub = state.buildType
+      ? 'Click the glowing cell to build — or build anywhere you like'
+      : 'Press 1 to pick Sentry, then click the glowing cell';
+    if (el.tutorialSub.textContent !== sub) el.tutorialSub.textContent = sub;
+    const p = cellToWorld(TUTORIAL_CELL[0], TUTORIAL_CELL[1], tutorialProj);
+    p.y = 3.4;
+    p.project(camera);
+    el.tutorialGuide.style.left = ((p.x * 0.5 + 0.5) * window.innerWidth) + 'px';
+    el.tutorialGuide.style.top = ((-p.y * 0.5 + 0.5) * window.innerHeight) + 'px';
+  } else {
+    const r = el.startWaveBtn.getBoundingClientRect();
+    el.tutorialGuide.style.left = (r.left + r.width / 2) + 'px';
+    el.tutorialGuide.style.top = (r.bottom + 36) + 'px';
+  }
 }
 
 function syncUI() {
@@ -4713,7 +4831,11 @@ el.playBtn.addEventListener('click', () => {
   } else {
     showBanner('LEVEL ' + LEVEL_ID + ' \u2014 ' + LEVEL.name, 'DEPLOY AGENTS \u00b7 START WAVE 1', false);
     syncUI();
-    setTimeout(() => setHint('PRESS 1-4 TO PICK A TOWER, THEN CLICK A FREE CELL NEXT TO THE PATH', true), 300);
+    /* phase 22: first-time L1 players get the guided build spot instead
+       of the generic hint; returning players keep the hint as before */
+    if (!startTutorial()) {
+      setTimeout(() => setHint('PRESS 1-4 TO PICK A TOWER, THEN CLICK A FREE CELL NEXT TO THE PATH', true), 300);
+    }
   }
 });
 
@@ -4893,6 +5015,7 @@ function animate() {
   camera.position.copy(CAM_BASE);
   applyShake(raw);
   camera.lookAt(0, 0, 1.2);
+  updateTutorial(raw);
 
   /* timers */
   if (bannerTimer > 0) {
