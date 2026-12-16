@@ -87,9 +87,9 @@ const TOWER_TYPES = {
     desc: 'no damage · +50% resist aura · cleanses'
   },
   rover: {
-    name: 'ROVER', cost: 90, range: 4.0, damage: 9, rate: 0.42,
+    name: 'ROVER', cost: 90, range: 5.0, damage: 9, rate: 0.42,
     color: 0xc86bff, splash: 0, slow: 0, hotkey: '5', mobile: true, moveSpeed: 3.4,
-    desc: 'mobile · routes around the track'
+    desc: 'mobile · long range · fires on the move'
   }
 };
 
@@ -1977,6 +1977,7 @@ const tracerMats = {
   cyan: new THREE.MeshBasicMaterial({ color: 0xbdf6ff }),
   hot: new THREE.MeshBasicMaterial({ color: 0xffe3a8 }),
   orange: new THREE.MeshBasicMaterial({ color: 0xffa53d }),
+  violet: new THREE.MeshBasicMaterial({ color: 0xe3b3ff }),
   red: new THREE.MeshBasicMaterial({ color: 0xff2d55 })
 };
 const tracers = [];
@@ -3167,6 +3168,14 @@ function towerFire(tower, target) {
         damageEnemy(e, tower.damage * falloff, 'cannon');
       }
     }
+  } else if (tower.type === 'rover') {
+    /* violet, longer-lived tracer so Rover fire reads clearly on the move */
+    spawnTracer(tmpMuzzle, tmpTarget, tracerMats.violet, 0.1);
+    spawnFlash(tmpMuzzle, 0.34, 0xc86bff, 0.07, 0.75);
+    spawnHitSparks(tmpMuzzle, fxMats.hot, 2 + tower.level - 1);
+    spawnHitSparks(tmpTarget, fxMats.hot, 5);
+    damageEnemy(target, tower.damage, 'rover');
+    if (Math.random() > 0.5) Audio.hit();
   } else {
     spawnTracer(tmpMuzzle, tmpTarget, tracerMats.cyan, 0.06);
     spawnFlash(tmpMuzzle, 0.3, 0x74efff, 0.06, 0.7);
@@ -3190,7 +3199,7 @@ function flipFire(tower, dt) {
 
   const dx = coreAim.x - tower.mesh.position.x;
   const dz = coreAim.z - tower.mesh.position.z;
-  const want = Math.atan2(dx, dz);
+  const want = Math.atan2(dx, dz) - tower.mesh.rotation.y;
   let diff = want - tower.head.rotation.y;
   while (diff > Math.PI) diff -= Math.PI * 2;
   while (diff < -Math.PI) diff += Math.PI * 2;
@@ -3423,11 +3432,20 @@ function updateTower(tower, dt) {
   if (target) {
     const dx = target.mesh.position.x - tower.mesh.position.x;
     const dz = target.mesh.position.z - tower.mesh.position.z;
-    const want = Math.atan2(dx, dz);
+    /* head is a child of the body: aim in local space so a Rover turning
+       while driving still points its turret at the target (phase 27) */
+    const want = Math.atan2(dx, dz) - tower.mesh.rotation.y;
     let diff = want - tower.head.rotation.y;
     while (diff > Math.PI) diff -= Math.PI * 2;
     while (diff < -Math.PI) diff += Math.PI * 2;
-    tower.head.rotation.y += diff * Math.min(1, dt * 12);
+    if (tower.def.mobile) {
+      /* Rover turret tracks independently of travel direction and snaps
+         onto the target, so it never fires with its back to the enemy */
+      tower.head.rotation.y += diff * Math.min(1, dt * 30);
+      if (tower.cooldown <= 0) tower.head.rotation.y = want;
+    } else {
+      tower.head.rotation.y += diff * Math.min(1, dt * 12);
+    }
     if (tower.cooldown <= 0) towerFire(tower, target);
   } else {
     tower.head.rotation.y += dt * 0.4;
