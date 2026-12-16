@@ -64,6 +64,18 @@
       <span id="wavePreviewText">NEXT &mdash; 8 RUNNER</span>
     </div>
 
+    <div id="activeRules" class="hidden" aria-label="Active rules"></div>
+
+    <div id="ruleChoice" class="hidden" role="dialog" aria-label="Choose a rule">
+      <div class="rule-choice-inner">
+        <div class="rule-choice-eyebrow">WAVE CLEARED</div>
+        <div class="rule-choice-title">CHOOSE A RULE</div>
+        <div class="rule-choice-sub">Pick 1 of 3 &mdash; every rule has a gain and a loss. Rules stack for this level.</div>
+        <div id="ruleCards"></div>
+        <div class="rule-choice-foot">CLICK A CARD OR PRESS 1 / 2 / 3</div>
+      </div>
+    </div>
+
     <div id="waveBanner" class="hidden">
       <div id="waveBannerTitle"></div>
       <div id="waveBannerSub"></div>
@@ -199,7 +211,7 @@
           <b>TWIST:</b> Spammers inject fake orders that turn your towers off &mdash;
           patch towers to resist, or build a Purifier (4) to cleanse them.
           The OVERLORD boss arrives on wave 3 of every level (600 &rarr; 1400 HP);
-          the final OVERLORD guards the LEVEL 4 campaign finale. Watch for AEGIS (shielded) and SPLITTER (bursts into Runners); each boss fights differently. The swarm learns: overuse one tower type and next wave resists it (-30%) &mdash; diversify!
+          the final OVERLORD guards the LEVEL 4 campaign finale. Watch for AEGIS (shielded) and SPLITTER (bursts into Runners); each boss fights differently. The swarm learns: overuse one tower type and next wave resists it (-30%) &mdash; diversify! Between waves, pick 1 of 3 rules &mdash; each has a gain and a loss, and they stack.
         </p>
         <div class="level-select" id="levelSelect">
           <div class="level-select-label">SELECT LEVEL <span id="unlockText">&middot; 1/4 UNLOCKED</span></div>
