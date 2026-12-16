@@ -174,7 +174,12 @@ const PATCH_ORDER = ['verification', 'trusted', 'isolation'];
 
 /* injection system */
 const INJECT_RADIUS = 7;
-const INJECT_WINDUP = 0.9;
+/* phase 31: telegraph — the cast is announced 2.4 s ahead (line + ring +
+   countdown on the locked target) so the player can move a Rover, build /
+   pulse a Purifier, EMP the caster, or accept the sacrifice. */
+const INJECT_WINDUP = 2.4;
+const AEGIS_REAR_DOT = -0.5;   /* attacker within the rear 120-degree cone */
+const AEGIS_REAR_MUL = 1.5;    /* rear hits bypass the shield, +50% damage */
 const INJECT_MIN = 4;
 const INJECT_MAX = 6;
 const COMPROMISE_MIN = 8;
@@ -2364,6 +2369,83 @@ function updateTowerBubbles(dt) {
   }
 }
 
+
+/* ---- phase 31: injection telegraph (line + shrinking ring + countdown) ---- */
+const MAX_TELEGRAPHS = 8;
+const telegraphs = [];
+const teleLineGeo = new THREE.BoxGeometry(0.09, 0.09, 1);
+const teleRingGeo = new THREE.RingGeometry(0.86, 1, 40);
+for (let i = 0; i < MAX_TELEGRAPHS; i++) {
+  const line = new THREE.Mesh(teleLineGeo, new THREE.MeshBasicMaterial({
+    color: 0xff2d55, transparent: true, opacity: 0.75, depthWrite: false
+  }));
+  line.visible = false; line.userData.noShadow = true; scene.add(line);
+  const ring = new THREE.Mesh(teleRingGeo, new THREE.MeshBasicMaterial({
+    color: 0xff2d55, transparent: true, opacity: 0.9, side: THREE.DoubleSide, depthWrite: false
+  }));
+  ring.rotation.x = -Math.PI / 2; ring.position.y = 0.22;
+  ring.visible = false; ring.userData.noShadow = true; scene.add(ring);
+  const node = document.createElement('div');
+  node.className = 'tbubble danger telegraph';
+  node.style.display = 'none';
+  bubbleLayer.appendChild(node);
+  telegraphs.push({ line, ring, node, caster: null, tower: null });
+}
+const teleFrom = new THREE.Vector3();
+const teleTo = new THREE.Vector3();
+
+function startTelegraph(caster) {
+  clearTelegraph(caster);
+  for (const tower of caster.injectTargets) {
+    const t = telegraphs.find((x) => !x.caster);
+    if (!t) break;
+    t.caster = caster; t.tower = tower;
+    t.line.visible = true; t.ring.visible = true;
+    t.node.style.display = 'block';
+  }
+  updateTelegraphs();
+}
+
+function clearTelegraph(caster) {
+  for (const t of telegraphs) {
+    if (caster && t.caster !== caster) continue;
+    t.caster = null; t.tower = null;
+    t.line.visible = false; t.ring.visible = false;
+    t.node.style.display = 'none';
+  }
+}
+
+function updateTelegraphs() {
+  const w = window.innerWidth, h = window.innerHeight;
+  for (const t of telegraphs) {
+    if (!t.caster) continue;
+    const caster = t.caster, tower = t.tower;
+    if (!caster.alive || caster.injectWind <= 0 || towers.indexOf(tower) < 0) {
+      t.caster = null; t.tower = null;
+      t.line.visible = false; t.ring.visible = false; t.node.style.display = 'none';
+      continue;
+    }
+    const k = Math.max(0, Math.min(1, caster.injectWind / INJECT_WINDUP)); /* 1 -> 0 */
+    const pulse = 0.55 + 0.45 * Math.sin(state.elapsed * (6 + (1 - k) * 14));
+    teleFrom.set(caster.mesh.position.x, 1.5, caster.mesh.position.z);
+    teleTo.set(tower.mesh.position.x, 1.35, tower.mesh.position.z);
+    t.line.position.copy(teleFrom).add(teleTo).multiplyScalar(0.5);
+    t.line.lookAt(teleTo);
+    t.line.scale.set(1, 1, Math.max(0.15, teleFrom.distanceTo(teleTo)));
+    t.line.material.opacity = 0.35 + 0.55 * pulse;
+    const ringR = 0.95 + 1.15 * k; /* shrinks onto the tower as the cast lands */
+    t.ring.position.set(tower.mesh.position.x, 0.22, tower.mesh.position.z);
+    t.ring.scale.set(ringR, ringR, 1);
+    t.ring.material.opacity = 0.45 + 0.5 * pulse;
+    bubbleProj.set(tower.mesh.position.x, 3.15, tower.mesh.position.z).project(camera);
+    if (bubbleProj.z > 1 || bubbleProj.z < -1) { t.node.style.display = 'none'; continue; }
+    t.node.style.display = 'block';
+    t.node.textContent = '\u26a0 INJECT ' + caster.injectWind.toFixed(1) + 's';
+    t.node.style.transform = 'translate(' + ((bubbleProj.x * 0.5 + 0.5) * w).toFixed(1) + 'px, ' +
+      ((-bubbleProj.y * 0.5 + 0.5) * h).toFixed(1) + 'px) translate(-50%, -100%)';
+  }
+}
+
 /* ---- patch math (real multipliers used by firing code) ---- */
 
 function recomputeTower(tower) {
@@ -3239,11 +3321,31 @@ function flushDamageNumber(e, killing) {
     boss || crit || killing);
 }
 
-function damageEnemy(e, amount, source = 'sentry') {
+function damageEnemy(e, amount, source = 'sentry', attackerPos = null) {
   if (!e.alive) return;
   if (source === state.adaptedType) amount *= (1 - ADAPT_RESIST);
   recordUsage(source, amount);
-  if (e.shield > 0) {
+  /* phase 31: AEGIS rear weakness — its shield faces forward along the
+     path; a shot from the rear cone (position the Rover behind it) hits
+     the exposed core: bypasses the shield and deals +50%. */
+  let rearHit = false;
+  if (e.kind === 'aegis' && attackerPos) {
+    const fx = Math.sin(e.mesh.rotation.y), fz = Math.cos(e.mesh.rotation.y);
+    const ax = attackerPos.x - e.mesh.position.x;
+    const az = attackerPos.z - e.mesh.position.z;
+    const ad = Math.hypot(ax, az);
+    if (ad > 0.01 && (ax * fx + az * fz) / ad < AEGIS_REAR_DOT) rearHit = true;
+  }
+  if (rearHit) {
+    amount *= AEGIS_REAR_MUL;
+    e.rearHits = (e.rearHits || 0) + 1;
+    spawnParticles(e.mesh.position, 6, fxMats.orange, 1.1, 0.6, { up: 0.9 });
+    if (state.elapsed - (e.rearLogAt || -9) > 4) {
+      e.rearLogAt = state.elapsed;
+      addLog('\ud83c\udfaf AEGIS rear core hit \u2014 shield bypassed (+50%)', 'good');
+    }
+  }
+  if (e.shield > 0 && !rearHit) {
     const absorbed = Math.min(e.shield, amount);
     e.shield -= absorbed;
     amount -= absorbed;
@@ -3299,7 +3401,7 @@ function towerFire(tower, target) {
       const d = Math.hypot(dx, dz);
       if (d <= def.splash) {
         const falloff = 0.6 + 0.4 * (1 - d / def.splash);
-        damageEnemy(e, tower.damage * falloff, 'cannon');
+        damageEnemy(e, tower.damage * falloff, 'cannon', tower.mesh.position);
       }
     }
   } else if (tower.type === 'rover') {
@@ -3308,14 +3410,14 @@ function towerFire(tower, target) {
     spawnFlash(tmpMuzzle, 0.34, 0xc86bff, 0.07, 0.75);
     spawnHitSparks(tmpMuzzle, fxMats.hot, 2 + tower.level - 1);
     spawnHitSparks(tmpTarget, fxMats.hot, 5);
-    damageEnemy(target, tower.damage, 'rover');
+    damageEnemy(target, tower.damage, 'rover', tower.mesh.position);
     if (Math.random() > 0.5) Audio.hit();
   } else {
     spawnTracer(tmpMuzzle, tmpTarget, tracerMats.cyan, 0.06);
     spawnFlash(tmpMuzzle, 0.3, 0x74efff, 0.06, 0.7);
     spawnHitSparks(tmpMuzzle, fxMats.cyan, 2 + tower.level - 1);
     spawnHitSparks(tmpTarget, fxMats.hot, 5);
-    damageEnemy(target, tower.damage, 'sentry');
+    damageEnemy(target, tower.damage, 'sentry', tower.mesh.position);
     if (Math.random() > 0.5) Audio.hit();
   }
   Audio.shoot(tower.type);
@@ -3860,6 +3962,16 @@ function createEnemyVisual(kind) {
     anim.shieldBubble = bubble;
     const ring = add(group, geo('en-aegis-ring', () => new THREE.TorusGeometry(1.02, 0.035, 6, 32)), glowMat, 0, 0.85, 0, Math.PI / 2);
     anim.rings.push({ obj: ring, speed: 1.2 });
+    /* phase 31: exposed rear core (the weak point) — hot orange, pulsing,
+       on the back face (-z; the eye/shield face +z along the path) */
+    const rearCore = add(group, geo('en-aegis-rear', () => new THREE.SphereGeometry(0.21, 12, 10)),
+      stdMat('en-aegis-rear-mat', { color: 0xff8a2a, emissive: 0xff6a00, emissiveIntensity: 2.6 }),
+      0, 0.85, -0.74);
+    anim.cores.push(rearCore);
+    const rearRing = add(group, geo('en-aegis-rear-ring', () => new THREE.TorusGeometry(0.34, 0.045, 6, 20)),
+      stdMat('en-aegis-rear-ring-mat', { color: 0xffb03d, emissive: 0xff8a2a, emissiveIntensity: 1.8 }),
+      0, 0.85, -0.74);
+    anim.rings.push({ obj: rearRing, speed: 2.4 });
     barY = 2.25;
   } else if (kind === 'splitter') {
     /* teal twin-core carrier: two glowing cores that become Runners */
@@ -3982,8 +4094,8 @@ function spawnEnemy(kind, hpOverride) {
 
   if (kind === 'aegis' && !state.aegisWarned) {
     state.aegisWarned = true;
-    showBanner('\u26a0 AEGIS INBOUND', 'ITS SHIELD COVERS ONLY ITSELF \u2014 FOCUS IT DOWN', true);
-    addLog('\u26a0 AEGIS online: its shield absorbs only its own damage', 'bad');
+    showBanner('\u26a0 AEGIS INBOUND', 'SHIELD FACES FORWARD \u2014 HIT ITS ORANGE REAR CORE', true);
+    addLog('\u26a0 AEGIS online: rear-core hits bypass its shield (+50%)', 'bad');
   }
   if (kind === 'splitter' && !state.splitterWarned) {
     state.splitterWarned = true;
@@ -3993,7 +4105,7 @@ function spawnEnemy(kind, hpOverride) {
   if (kind === 'spammer' && !state.spammerWarned) {
     state.spammerWarned = true;
     showBanner('\u26a0 INJECTION RISK', 'SPAMMERS ONLINE — PATCH YOUR TOWERS', true);
-    addLog('\u26a0 SPAMMER online: it injects fake orders into nearby towers', 'bad');
+    addLog('\u26a0 SPAMMER online: red line + countdown marks its target 2.4s ahead', 'bad');
   }
 
   return enemy;
@@ -4003,6 +4115,7 @@ const pendingSpawns = [];
 function killEnemy(e, reward) {
   if (!e.alive) return;
   e.alive = false;
+  clearTelegraph(e);
   if (reward && e.def.splits) {
     for (let i = 0; i < e.def.splits; i++) {
       pendingSpawns.push({ kind: 'runner', progress: Math.max(0, e.progress - 0.45 + i * 0.9) });
@@ -4048,6 +4161,7 @@ function hideBossBar() {
 function reachCore(e) {
   if (!e.alive) return;
   e.alive = false;
+  clearTelegraph(e);
   e.mesh.visible = false;
   scene.remove(e.mesh);
   e.barEl.remove();
@@ -4178,6 +4292,7 @@ function updateSpammerInjection(e, dt) {
       e.bubbleMat.color.setHex(0xff7a5a);
     }
     if (e.injectWind <= 0) {
+      clearTelegraph(e);
       spawnPulse(e.mesh.position, boss ? 2.4 : 1.6, 0xff2d55);
       for (let i = 0; i < e.injectTargets.length; i++) {
         resolveInjection(e.injectTargets[i], boss ? OVERLORD_MESSAGES : INJECT_MESSAGES);
@@ -4200,6 +4315,7 @@ function updateSpammerInjection(e, dt) {
   if (targets.length) {
     e.injectTargets = targets;
     e.injectWind = INJECT_WINDUP;
+    startTelegraph(e); /* phase 31: show the locked target(s) + countdown */
     Audio.injectWindup(boss);
     if (boss) spawnPulse(e.mesh.position, e.injectRadius, 0xff2d55);
   } else {
@@ -4943,6 +5059,8 @@ function castEmp(point) {
       : e.kind === 'tank' ? ABILITIES.emp.stunTank : ABILITIES.emp.stun;
     e.stunT = Math.max(e.stunT, dur);
     e.injectWind = 0; /* EMP interrupts a cast in progress */
+    e.injectTargets.length = 0;
+    clearTelegraph(e);
     hit++;
     spawnParticles(e.mesh.position, 7, fxMats.cyan, 1.3, 0.5, { up: 1.1 });
   }
@@ -5329,6 +5447,7 @@ function flashDamage() {
 
 function clearWorld() {
   for (const t of towers.slice()) removeTower(t);
+  clearTelegraph(null);
   for (const e of enemies) {
     scene.remove(e.mesh);
     e.barEl.remove();
@@ -5609,6 +5728,7 @@ function animate() {
   updateGhost();
   updateEnemyBars();
   updateTowerBubbles(raw);
+  updateTelegraphs();
   updateFlashes(raw);
   updateDamageNumbers(raw);
 
