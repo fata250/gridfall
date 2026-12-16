@@ -1276,3 +1276,68 @@ html, body {
   text-shadow: 0 0 9px color-mix(in srgb, var(--accent) 80%, transparent);
 }
 @media (max-height: 760px) { #abilities { bottom: 106px; } .ability-btn { padding-top: 6px; padding-bottom: 6px; } }
+
+/* ============================ phase 22: first-play tutorial ============================ */
+#tutorialGuide {
+  position: absolute; left: 50%; top: 50%;
+  transform: translate(-50%, -130%);
+  min-width: 250px; max-width: 330px;
+  padding: 12px 54px 16px 16px;
+  text-align: center;
+  pointer-events: none;
+  clip-path: var(--cut-sm, polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px));
+  background: linear-gradient(160deg, rgba(14,38,58,0.96), rgba(6,16,28,0.96));
+  box-shadow: inset 0 0 0 1.5px var(--cyan), inset 0 -3px 0 var(--cyan);
+  animation: tutorialPulse 1.15s ease-in-out infinite;
+  z-index: 30;
+}
+#tutorialTitle {
+  font-size: 12.5px; font-weight: 800; letter-spacing: 0.1em; white-space: nowrap;
+  color: #eafaff; text-shadow: 0 0 12px rgba(79,230,255,0.8);
+}
+#tutorialSub { margin-top: 4px; font-size: 10.5px; letter-spacing: 0.04em; color: var(--text-dim); }
+#tutorialSkip {
+  position: absolute; top: 6px; right: 8px;
+  pointer-events: auto; cursor: pointer;
+  background: none; border: none; padding: 2px 4px;
+  color: var(--text-dim); font: inherit; font-size: 9px; font-weight: 700; letter-spacing: 0.14em;
+}
+#tutorialSkip:hover { color: #fff; }
+.tutorial-arrow {
+  position: absolute; left: 50%; bottom: -24px;
+  transform: translateX(-50%);
+  font-size: 20px; color: var(--cyan);
+  text-shadow: 0 0 12px rgba(79,230,255,0.9);
+  animation: tutorialBounce 0.85s ease-in-out infinite;
+}
+@keyframes tutorialPulse {
+  0%, 100% { filter: brightness(1); }
+  50% { filter: brightness(1.35); }
+}
+@keyframes tutorialBounce {
+  0%, 100% { transform: translate(-50%, 0); }
+  50% { transform: translate(-50%, 7px); }
+}
+#startWaveBtn.tutorial-pulse {
+  animation: tutorialBtnPulse 0.9s ease-in-out infinite;
+  outline: 2px solid var(--amber);
+  outline-offset: 3px;
+}
+@keyframes tutorialBtnPulse {
+  0%, 100% { box-shadow: 0 0 10px rgba(255,194,90,0.45); }
+  50% { box-shadow: 0 0 34px rgba(255,194,90,0.95); }
+}
+@media (prefers-reduced-motion: reduce) {
+  #tutorialGuide, .tutorial-arrow, #startWaveBtn.tutorial-pulse { animation: none; }
+}
+
+/* step 2: guide sits BELOW the START WAVE button, arrow points up at it */
+#tutorialGuide.step-wave { transform: translate(-50%, 0); }
+#tutorialGuide.step-wave .tutorial-arrow {
+  bottom: auto; top: -26px;
+  animation-name: tutorialBounceUp;
+}
+@keyframes tutorialBounceUp {
+  0%, 100% { transform: translate(-50%, 0) rotate(180deg); }
+  50% { transform: translate(-50%, -7px) rotate(180deg); }
+}
