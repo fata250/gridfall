@@ -85,6 +85,11 @@ const TOWER_TYPES = {
     name: 'PURIFIER', cost: 100, range: 4.6, damage: 0, rate: 2.0,
     color: 0x8dff9e, splash: 0, slow: 0, hotkey: '4', support: true,
     desc: 'no damage · +50% resist aura · cleanses'
+  },
+  rover: {
+    name: 'ROVER', cost: 110, range: 4.0, damage: 7, rate: 0.42,
+    color: 0xc86bff, splash: 0, slow: 0, hotkey: '5', mobile: true, moveSpeed: 3.4,
+    desc: 'mobile · click it, then a free cell to move'
   }
 };
 
@@ -1634,6 +1639,11 @@ const Audio = (() => {
         if (!throttle('shoot-purifier', 0.4)) return;
         tone(523, 0.35, 'sine', 0.04, 784);
         tone(1046, 0.3, 'sine', 0.02, 1568, 0.04);
+      } else if (type === 'rover') {
+        if (!throttle('shoot-rover', 0.06)) return;
+        const base = 560 + Math.random() * 120;
+        tone(base, 0.08, 'sawtooth', 0.04, base * 0.5);
+        noise(0.04, 0.03, 2600, 1.4, 'highpass');
       } else { /* sentry: zap + click */
         if (!throttle('shoot-sentry', 0.045)) return;
         const base = 820 + Math.random() * 160;
@@ -2500,7 +2510,8 @@ const TOWER_BODY = {
   sentry:   { body: 0x3f7ea6, armor: 0x8fc3dd },
   cannon:   { body: 0x9c6535, armor: 0xd69c58 },
   frost:    { body: 0x5d97b5, armor: 0xb4def2 },
-  purifier: { body: 0x4f8264, armor: 0x93c9a4 }
+  purifier: { body: 0x4f8264, armor: 0x93c9a4 },
+  rover:    { body: 0x6b4a8f, armor: 0xb48fd6 }
 };
 function towerMaterials(type) {
   const def = TOWER_TYPES[type];
@@ -2601,7 +2612,7 @@ function createTowerVisual(type) {
   /* Phase 11: colored base glow disc + bright ring under every tower so it
      pops off the dark board at gameplay distance. Phase 12: saturated ring
      colors — the pale type colors read as plain white rings up close. */
-  const RING_COLOR = { sentry: 0x14b6e8, cannon: 0xff8a1e, frost: 0x2fb9ec, purifier: 0x35dd62 };
+  const RING_COLOR = { sentry: 0x14b6e8, cannon: 0xff8a1e, frost: 0x2fb9ec, purifier: 0x35dd62, rover: 0xc86bff };
   const baseDisc = new THREE.Mesh(
     geo('p11-base-disc', () => new THREE.CircleGeometry(0.88, 28)),
     new THREE.MeshBasicMaterial({
@@ -2770,6 +2781,51 @@ function createTowerVisual(type) {
     muzzle = new THREE.Object3D();
     muzzle.position.set(0, 0, 0);
     head.add(muzzle);
+  } else if (type === 'rover') {
+    /* wheeled mobile turret: low chassis on 4 spinning wheels, rotating
+       gun head, antenna — reads as a vehicle, not a fixed tower */
+    add(group, geo('p24-r-chassis', () => new THREE.BoxGeometry(0.92, 0.26, 1.24)), dark, 0, 0.34, 0);
+    add(group, geo('p24-r-nose', () => new THREE.BoxGeometry(0.74, 0.18, 0.34)), armor, 0, 0.3, 0.72, -0.25, 0, 0);
+    add(group, geo('p24-r-deck', () => new THREE.BoxGeometry(0.7, 0.12, 0.8)), armor, 0, 0.52, -0.08);
+    add(group, geo('p24-r-strip', () => new THREE.BoxGeometry(0.5, 0.05, 0.05)), glow, 0, 0.38, 0.86);
+    for (let s = -1; s <= 1; s += 2) {
+      add(group, geo('p24-r-sideglow', () => new THREE.BoxGeometry(0.03, 0.06, 0.8)), glow, s * 0.47, 0.34, 0);
+    }
+    const wheels = [];
+    for (const wx of [-0.52, 0.52]) for (const wz of [-0.42, 0.42]) {
+      const wheel = new THREE.Group();
+      wheel.position.set(wx, 0.24, wz);
+      const tire = new THREE.Mesh(geo('p24-r-wheel', () => new THREE.CylinderGeometry(0.24, 0.24, 0.16, 10)), dark);
+      tire.rotation.z = Math.PI / 2;
+      wheel.add(tire);
+      const hub = new THREE.Mesh(geo('p24-r-hub', () => new THREE.CylinderGeometry(0.1, 0.1, 0.18, 8)), glow);
+      hub.rotation.z = Math.PI / 2;
+      wheel.add(hub);
+      group.add(wheel);
+      wheels.push(wheel);
+    }
+    group.userData.wheels = wheels;
+
+    head.position.y = 0.72;
+    add(head, geo('p24-r-turret', () => new THREE.BoxGeometry(0.52, 0.26, 0.6)), dark, 0, 0.1, 0);
+    add(head, geo('p24-r-turrettop', () => new THREE.BoxGeometry(0.4, 0.08, 0.44)), armor, 0, 0.26, -0.04);
+    add(head, geo('p24-r-eye', () => new THREE.BoxGeometry(0.28, 0.06, 0.05)), glow, 0, 0.16, 0.31);
+    add(head, geo('p24-r-barrel', () => new THREE.CylinderGeometry(0.05, 0.065, 0.72, 6)), dark, 0, 0.12, 0.62, Math.PI / 2, 0, 0);
+    add(head, geo('p24-r-tip', () => new THREE.CylinderGeometry(0.07, 0.07, 0.1, 6)), glow, 0, 0.12, 0.96, Math.PI / 2, 0, 0);
+    add(head, geo('p24-r-ant', () => new THREE.CylinderGeometry(0.012, 0.012, 0.42, 4)), dark, -0.18, 0.48, -0.2, 0, 0, 0.18);
+    add(head, geo('p24-r-anttip', () => new THREE.SphereGeometry(0.04, 6, 5)), glow, -0.22, 0.68, -0.2);
+    /* L2: side pods + rear rack; L3: twin barrel + roof sensor */
+    for (let s = -1; s <= 1; s += 2) {
+      addLevel(2, group, geo('p24-r-pod', () => new THREE.BoxGeometry(0.16, 0.22, 0.5)), armor, s * 0.56, 0.52, -0.1);
+    }
+    addLevel(2, group, geo('p24-r-rack', () => new THREE.BoxGeometry(0.6, 0.16, 0.18)), armor, 0, 0.5, -0.62);
+    addLevel(3, head, geo('p24-r-barrel2', () => new THREE.CylinderGeometry(0.04, 0.05, 0.66, 6)), dark, 0.16, 0.12, 0.58, Math.PI / 2, 0, 0);
+    addLevel(3, head, geo('p24-r-tip2', () => new THREE.CylinderGeometry(0.055, 0.055, 0.09, 6)), glow, 0.16, 0.12, 0.9, Math.PI / 2, 0, 0);
+    addLevel(3, head, geo('p24-r-sensor', () => new THREE.OctahedronGeometry(0.09, 0)), glow, 0, 0.42, 0.05);
+
+    muzzle = new THREE.Object3D();
+    muzzle.position.set(0, 0.12, 1.02);
+    head.add(muzzle);
   } else {
     /* Phase 12 frost: open cluster of two-tone faceted crystals leaning
        outward around a floating core that stays visible through the gaps
@@ -2844,7 +2900,7 @@ function createTowerVisual(type) {
     if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; }
   });
 
-  return { group, head, muzzle, glowMat: glow, levelParts };
+  return { group, head, muzzle, glowMat: glow, levelParts, wheels: group.userData.wheels || [] };
 }
 
 /* ============================ 10. TOWERS ============================ */
@@ -2935,6 +2991,9 @@ function createTower(type, col, row) {
     shield,
     shieldMat,
     auraRing,
+    wheels: vis.wheels || [],
+    moveTarget: null,
+    heading: 0,
     range: def.range,
     damage: def.damage,
     slow: def.slow,
@@ -2979,6 +3038,7 @@ function createTower(type, col, row) {
 }
 
 function removeTower(tower) {
+  tower.moveTarget = null;
   scene.remove(tower.mesh);
   towerAt.delete(tower.col + ',' + tower.row);
   const i = towers.indexOf(tower);
@@ -3151,7 +3211,50 @@ function flipFire(tower, dt) {
   if (state.coreHp <= 0) loseGame();
 }
 
+/* ROVER movement: destination cell is reserved in towerAt the moment the
+   order is given, so nothing can build on it and no other unit takes it.
+   It drives in a straight line and keeps firing while moving. */
+function orderRoverMove(tower, col, row) {
+  if (!tower || !tower.def.mobile) return false;
+  if (col === tower.col && row === tower.row) { tower.moveTarget = null; return true; }
+  if (!canBuildAt(col, row)) return false;
+  towerAt.delete(tower.col + ',' + tower.row);
+  tower.col = col;
+  tower.row = row;
+  towerAt.set(col + ',' + row, tower);
+  const p = cellToWorld(col, row);
+  tower.moveTarget = { x: p.x, z: p.z };
+  return true;
+}
+
+function updateRoverMove(tower, dt) {
+  if (!tower.def.mobile || !tower.moveTarget) return;
+  if (tower.compromised && tower.compromiseKind === 'cease') return; /* injected: halted */
+  const dx = tower.moveTarget.x - tower.mesh.position.x;
+  const dz = tower.moveTarget.z - tower.mesh.position.z;
+  const dist = Math.hypot(dx, dz);
+  const step = tower.def.moveSpeed * dt;
+  if (dist <= step || dist < 0.02) {
+    tower.mesh.position.x = tower.moveTarget.x;
+    tower.mesh.position.z = tower.moveTarget.z;
+    tower.moveTarget = null;
+  } else {
+    tower.mesh.position.x += dx / dist * step;
+    tower.mesh.position.z += dz / dist * step;
+    const want = Math.atan2(dx, dz);
+    let diff = want - tower.mesh.rotation.y;
+    while (diff > Math.PI) diff -= Math.PI * 2;
+    while (diff < -Math.PI) diff += Math.PI * 2;
+    tower.mesh.rotation.y += diff * Math.min(1, dt * 5);
+    for (const w of tower.wheels) w.rotation.x += step / 0.24;
+  }
+  if (state.selectedTower === tower) {
+    rangeRing.position.set(tower.mesh.position.x, 0.36, tower.mesh.position.z);
+  }
+}
+
 function updateTower(tower, dt) {
+  updateRoverMove(tower, dt);
   tower.cooldown -= dt * (overclockActive() && !tower.compromised ? ABILITIES.overclock.rateMul : 1);
   if (!tower.compromised) {
     tower.glowMat.emissiveIntensity = overclockActive()
@@ -3991,7 +4094,9 @@ function buildGhost(type) {
       ? new THREE.OctahedronGeometry(0.5, 0)
       : type === 'purifier'
         ? new THREE.TorusGeometry(0.42, 0.12, 5, 14)
-        : new THREE.ConeGeometry(0.42, 0.9, 6);
+        : type === 'rover'
+          ? new THREE.BoxGeometry(0.8, 0.45, 1.15)
+          : new THREE.ConeGeometry(0.42, 0.9, 6);
   const headMesh = new THREE.Mesh(headGeo, mat);
   headMesh.position.y = type === 'sentry' ? 0.95 : 0.72;
   group.add(headMesh);
@@ -4072,6 +4177,7 @@ function selectTower(tower) {
   rangeRing.position.set(tower.mesh.position.x, 0.36, tower.mesh.position.z);
   rangeRing.scale.set(tower.range, tower.range, 1);
   updatePanel();
+  if (tower.def.mobile) setHint('ROVER SELECTED — CLICK A FREE CELL TO MOVE IT THERE');
 }
 
 function upgradeGainText(t) {
@@ -4124,6 +4230,7 @@ function updatePanel() {
     else if (d.slow) rows.push(`<div>SLOW <b>${Math.round(t.slow * 100)}% \u00b7 ${t.slowDur.toFixed(1)}s</b></div>`);
     else rows.push(`<div>TARGETS <b>1</b></div>`);
   }
+  if (d.mobile) rows.push(`<div>MOBILITY <b>${t.moveTarget ? 'MOVING' : 'CLICK FREE CELL'}</b></div>`);
   rows.push(`<div>RESIST <b style="color:${t.immune ? '#8dff9e' : (t.resist > BASE_RESIST ? '#8dff9e' : '#ffc25a')}">${resistLabel(t)}</b></div>`);
 
   let stateText = 'NOMINAL';
@@ -4654,6 +4761,16 @@ function updateGhost() {
 
   if (!state.buildType || !inBounds || !state.running || state.over) {
     Object.keys(ghosts).forEach((k) => { ghosts[k].group.visible = false; });
+    const sel = state.selectedTower;
+    if (!state.buildType && sel && sel.def.mobile && inBounds && state.running && !state.over &&
+        !(col === sel.col && row === sel.row)) {
+      const ok = canBuildAt(col, row);
+      const p = cellToWorld(col, row);
+      hoverMesh.visible = true;
+      hoverMesh.position.set(p.x, 0.34, p.z);
+      hoverFillMat.color.setHex(ok ? 0xc86bff : 0xff4a63);
+      hoverFrameMat.color.setHex(ok ? 0xc86bff : 0xff4a63);
+    }
     return;
   }
 
@@ -4696,6 +4813,19 @@ function handleClick(clientX, clientY) {
   const existing = towerAt.get(col + ',' + row);
   if (state.buildType && !existing) {
     tryPlaceAt(col, row);
+    return;
+  }
+  /* ROVER: with it selected, clicking a free cell drives it there */
+  const sel = state.selectedTower;
+  if (!state.buildType && sel && sel.def.mobile && !existing) {
+    if (orderRoverMove(sel, col, row)) {
+      Audio.ui();
+      setHint('ROVER MOVING — IT KEEPS FIRING ON THE WAY');
+      updatePanel();
+    } else {
+      Audio.error();
+      setHint('ROVER CANNOT MOVE THERE — PICK EMPTY GROUND OFF THE PATH');
+    }
     return;
   }
 
@@ -4881,6 +5011,8 @@ window.addEventListener('keydown', (e) => {
     if (!state.over) setBuild('frost');
   } else if (e.key === '4') {
     if (!state.over) setBuild('purifier');
+  } else if (e.key === '5') {
+    if (!state.over) setBuild('rover');
   } else if (e.key === 'q' || e.key === 'Q') {
     Audio.init(); armEmp();
   } else if (e.key === 'w' || e.key === 'W') {
