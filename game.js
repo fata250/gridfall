@@ -121,7 +121,7 @@ const ENEMY_TYPES = {
   sprinter: { name: 'SPRINTER', hp: 39,  speed: 4.4,  reward: 5,  coreDamage: 6,  color: 0xff4fa0, barColor: '#ff4fa0' },
   tank:     { name: 'TANK',     hp: 345, speed: 1.35, reward: 16, coreDamage: 22, color: 0xff5b4a, barColor: '#ff5b4a' },
   spammer:  { name: 'SPAMMER',  hp: 120, speed: 2.2,  reward: 10, coreDamage: 12, color: 0x8bff6a, barColor: '#8bff6a' },
-  aegis:    { name: 'AEGIS',    hp: 115, speed: 1.9,  reward: 12, coreDamage: 14, color: 0x3da9ff, barColor: '#3da9ff', shield: 30 }, /* phase 25: weakened — Mica: survived 7 towers on L4 */
+  aegis:    { name: 'AEGIS',    hp: 95,  speed: 1.9,  reward: 12, coreDamage: 14, color: 0x3da9ff, barColor: '#3da9ff', shield: 30 }, /* phase 28: weakened again — Mica: leaked past 9 towers on L4, no confirmed kill; shield is FLAT (no hpMul) */
   splitter: { name: 'SPLITTER', hp: 105, speed: 2.3,  reward: 9,  coreDamage: 10, color: 0x2ee6c8, barColor: '#2ee6c8', splits: 2 },
   overlord: {
     /* Boss balance fix (2026-12-15), evidence-anchored: at 1500 effective HP
@@ -3069,14 +3069,20 @@ function pickTarget(tower) {
       maxNonBossProgress = e.progress;
     }
 
+    /* phase 28: towers prefer a shielded enemy (AEGIS) so its shield gets
+       broken instead of it being ignored behind faster trash. Bonus is
+       soft — a runner far ahead / a sprinter still wins — and 'last'
+       (the corrupted rewrite rule) is untouched. Compromised towers
+       keep their corrupted behavior, same as boss priority. */
+    const shieldBonus = (!tower.compromised && e.shield > 0 && !e.def.boss) ? 1 : 0;
     let score;
     switch (tower.rules.targeting) {
-      case 'fastest': score = e.speedNow; break;
-      case 'strongest': score = e.hp; break;
-      case 'closest': score = -d2; break;
+      case 'fastest': score = e.speedNow + shieldBonus * 1.5; break;
+      case 'strongest': score = e.hp + (e.shield || 0); break;
+      case 'closest': score = -d2 + shieldBonus * 8; break;
       case 'last': score = -e.progress; break;
       case 'first':
-      default: score = e.progress; break;
+      default: score = e.progress + shieldBonus * 8; break;
     }
     if (score > bestScore) { bestScore = score; best = e; }
   }
@@ -3822,7 +3828,14 @@ function spawnEnemy(kind, hpOverride) {
     slowFactor: def.slowFactor || 1,
     injectRadius: def.injectRadius || INJECT_RADIUS,
     injectMax: def.injectMax || 1,
-    shield: def.shield ? Math.round(def.shield * hpMul) : 0,
+    /* phase 28: shield is flat, never scaled by hpMul — at L4 wave 2 the
+       old scaling made AEGIS 228 HP + 59 shield = 287 effective, and slow
+       'first/fastest' targeting ignored it behind faster trash, so it
+       leaked past whole clusters unkilled (Mica retest 2026-12-16).
+       The shield absorbs ONLY this enemy's own damage (damageEnemy is
+       per-enemy; cannon splash damages each neighbor independently). */
+    shield: def.shield || 0,
+    maxShield: def.shield || 0,
     shieldPhases: (def.boss && (bossAbility().key === 'shield' || bossAbility().key === 'all')) ? [0.66, 0.33] : null,
     injectTimer: def.boss ? (bossAbility().key === 'all' ? 4.2 : def.injectEvery) : INJECT_MIN + Math.random() * (INJECT_MAX - INJECT_MIN),
     injectWind: 0,
@@ -3839,8 +3852,8 @@ function spawnEnemy(kind, hpOverride) {
 
   if (kind === 'aegis' && !state.aegisWarned) {
     state.aegisWarned = true;
-    showBanner('\u26a0 AEGIS INBOUND', 'SHIELDED \u2014 BREAK ITS SHIELD FIRST', true);
-    addLog('\u26a0 AEGIS online: a shield absorbs the first hits', 'bad');
+    showBanner('\u26a0 AEGIS INBOUND', 'ITS SHIELD COVERS ONLY ITSELF \u2014 FOCUS IT DOWN', true);
+    addLog('\u26a0 AEGIS online: its shield absorbs only its own damage', 'bad');
   }
   if (kind === 'splitter' && !state.splitterWarned) {
     state.splitterWarned = true;
@@ -4076,7 +4089,8 @@ function updateEnemyBars() {
     }
     const x = (projVec.x * 0.5 + 0.5) * w;
     const y = (-projVec.y * 0.5 + 0.5) * h;
-    const pct = Math.max(0, e.hp / e.maxHp);
+    /* bar shows HP + shield so shield damage is visible (phase 28) */
+    const pct = Math.max(0, (e.hp + (e.shield || 0)) / (e.maxHp + (e.maxShield || 0)));
     e.barEl.style.display = 'block';
     e.barEl.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
     e.fill.style.width = (pct * 100).toFixed(1) + '%';
