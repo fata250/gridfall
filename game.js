@@ -186,10 +186,10 @@ const COMPROMISE_LABEL = {
 /* Phase 7: 4-level campaign. Each level has 3 waves; wave 3 is always the
    OVERLORD boss wave with escorts. Boss HP is an explicit per-boss override
    (state.hp) so it never takes wave/level HP scaling. Trash enemies scale with
-   level.hpMul (L1 x1.0, L2 x1.25, L3 x1.5, L4 x1.65) AND the per-wave ramp
+   level.hpMul (L1 x1.0, L2 x1.12, L3 x1.5, L4 x1.65) AND the per-wave ramp
    within the level (wave 1 x1.0, wave 2 x1.2, wave 3 x1.4).
    L1 wave 2 gets the first Spammer so the injection twist shows up early.
-   Starting credits per level: 320 / 380 / 440 / 640 (towers reset each level). */
+   Starting credits per level: 320 / 460 / 440 / 640 (L2 lightened phase 21) (towers reset each level). */
 const LEVELS = {
   1: {
     id: 1, name: 'SERPENTINE', mapId: 1, startCredits: 320,
@@ -206,15 +206,15 @@ const LEVELS = {
     ]
   },
   2: {
-    id: 2, name: 'SWITCHBACK', mapId: 2, startCredits: 380,
-    hpMul: 1.25, bossHp: 1050,
+    id: 2, name: 'SWITCHBACK', mapId: 2, startCredits: 460,
+    hpMul: 1.12, bossHp: 1050,
     tagline: 'Double-bend switchback',
     waves: [
-      { interval: 0.85, groups: [['runner', 10], ['sprinter', 4]] },
-      { interval: 0.75, groups: [['runner', 9], ['sprinter', 7], ['spammer', 2], ['tank', 1]] },
+      { interval: 0.9, groups: [['runner', 9], ['sprinter', 3]] },
+      { interval: 0.8, groups: [['runner', 8], ['sprinter', 6], ['spammer', 2], ['tank', 1]] },
       {
         interval: 0.62,
-        groups: [['runner', 8], ['sprinter', 8], ['spammer', 2], ['tank', 3]],
+        groups: [['runner', 7], ['sprinter', 6], ['spammer', 2], ['tank', 2]],
         boss: { kind: 'overlord', at: 3.2, hp: 1050 }
       }
     ]
@@ -2256,6 +2256,11 @@ function recomputeTower(tower) {
   if (tower.type === 'purifier') {
     tower.immuneDuration = PURIFIER_IMMUNITY[lv];
   }
+  if (tower.auraRing) {
+    const k = tower.range / tower.baseScale;
+    tower.auraRing.scale.set(k, k, 1);
+    tower.auraRing.visible = !tower.compromised;
+  }
   if (state.selectedTower === tower) {
     rangeRing.scale.set(tower.range, tower.range, 1);
   }
@@ -2286,6 +2291,7 @@ function cleanseTower(tower, restoreTargeting) {
     tower.rules.targeting = tower.compromise.originalTargeting;
   }
   tower.compromised = false;
+  if (tower.auraRing) tower.auraRing.visible = true;
   tower.compromiseKind = null;
   tower.compromise = null;
   tower.head.rotation.x = 0;
@@ -2345,6 +2351,7 @@ function compromiseTower(tower, message) {
   }
 
   tower.compromised = true;
+  if (tower.auraRing) tower.auraRing.visible = false;
   tower.compromiseKind = kind;
   tower.compromise = { kind, until: state.elapsed + dur, originalTargeting, dmg: 0 };
   tower.ring.visible = true;
@@ -2874,6 +2881,24 @@ function createTower(type, col, row) {
   shield.visible = false;
   vis.group.add(shield);
 
+  /* phase 21: persistent Purifier aura ring at exact range (unit ring,
+     rescaled in recalcStats to cancel tower mesh scale) */
+  let auraRing = null;
+  if (type === 'purifier') {
+    auraRing = new THREE.Group();
+    const auraOutline = new THREE.Mesh(new THREE.RingGeometry(0.965, 1, 72),
+      new THREE.MeshBasicMaterial({ color: 0x35dd62, transparent: true, opacity: 0.75, side: THREE.DoubleSide, depthWrite: false }));
+    const auraFill = new THREE.Mesh(new THREE.CircleGeometry(1, 72),
+      new THREE.MeshBasicMaterial({ color: 0x35dd62, transparent: true, opacity: 0.06, side: THREE.DoubleSide, depthWrite: false }));
+    auraFill.position.z = -0.01;
+    auraRing.add(auraOutline); auraRing.add(auraFill);
+    auraRing.rotation.x = -Math.PI / 2;
+    auraRing.position.y = 0.14;
+    const k = def.range / LEVEL_SCALE[0];
+    auraRing.scale.set(k, k, 1);
+    vis.group.add(auraRing);
+  }
+
   const tower = {
     type,
     def,
@@ -2889,6 +2914,7 @@ function createTower(type, col, row) {
     pips,
     shield,
     shieldMat,
+    auraRing,
     range: def.range,
     damage: def.damage,
     slow: def.slow,
@@ -3608,7 +3634,7 @@ function updateEnemies(dt) {
     if (e.kind === 'spammer') {
       e.mesh.rotation.z = Math.sin(state.elapsed * 3 + e.phase) * 0.12;
     } else if (e.def.boss) {
-      e.mesh.scale.setScalar(1 + Math.sin(state.elapsed * 3.2 + e.phase) * 0.025);
+      e.mesh.scale.setScalar(0.85 * (1 + Math.sin(state.elapsed * 3.2 + e.phase) * 0.025)); /* phase 21: slightly smaller boss */
     }
     /* phase 14: per-enemy part animation (rotors, rings, shards, signal) */
     if (e.anim) {
@@ -4173,7 +4199,7 @@ function updateWavePreview() {
 const ABILITIES = {
   emp:       { cd: 30, radius: 3.2, stun: 3, stunTank: 2, stunBoss: 1 },
   overclock: { cd: 40, dur: 6, rateMul: 1.6 },
-  repair:    { cd: 40, hp: 20, cost: 90 }
+  repair:    { cd: 40, hp: 30, cost: 60 }
 };
 const abilityBtns = Array.from(document.querySelectorAll('.ability-btn'));
 const empRing = new THREE.Mesh(
@@ -4195,12 +4221,16 @@ function syncAbilityUI() {
     let disabled = !state.running || state.over || cd > 0;
     let label = cd > 0 ? Math.ceil(cd) + 's' : '';
     if (kind === 'emp' && state.empArmed) { label = 'TARGET'; disabled = false; }
+    if (kind === 'overclock' && !enemies.some((e) => e.alive)) {
+      disabled = true;
+      if (cd <= 0 && !overclockActive()) label = 'NO FOES';
+    }
     if (kind === 'overclock' && overclockActive()) {
       label = Math.ceil(state.overUntil - state.elapsed) + 's'; disabled = true;
     }
     if (kind === 'repair' && (state.coreHp >= CORE_MAX_HP || state.credits < ABILITIES.repair.cost)) {
       disabled = true;
-      if (cd <= 0) label = state.coreHp >= CORE_MAX_HP ? 'FULL' : '◆ 90';
+      if (cd <= 0) label = state.coreHp >= CORE_MAX_HP ? 'FULL' : '◆ 60';
     }
     btn.disabled = disabled;
     btn.classList.toggle('armed', kind === 'emp' && state.empArmed);
@@ -4249,7 +4279,7 @@ function castEmp(point) {
 }
 
 function castOverclock() {
-  if (!state.running || state.over || state.overCd > 0 || overclockActive()) { Audio.error(); return; }
+  if (!state.running || state.over || state.overCd > 0 || overclockActive() || !enemies.some((e) => e.alive)) { Audio.error(); if (state.running && !enemies.some((e) => e.alive)) setHint('OVERCLOCK NEEDS ENEMIES ON THE FIELD'); return; }
   state.overCd = ABILITIES.overclock.cd;
   state.overUntil = state.elapsed + ABILITIES.overclock.dur;
   for (const t of towers) spawnPulse(t.mesh.position, 1.5, 0xffa53d, { life: 0.5, from: 0.3, opacity: 0.8 });
@@ -4268,7 +4298,7 @@ function castRepair() {
   spawnPulse(coreGroup.position, 2.6, 0x8dff9e, { life: 0.7, from: 0.25, opacity: 0.9 });
   spawnParticles(coreGroup.position, 20, fxMats.green, 1.4, 0.6, { up: 1.6 });
   Audio.purify();
-  addLog('✚ Core repaired +' + Math.round(healed) + ' HP (−90 credits)', 'good');
+  addLog('✚ Core repaired +' + Math.round(healed) + ' HP (−60 credits)', 'good');
   syncUI();
 }
 
@@ -4511,9 +4541,20 @@ el.muteBtn.addEventListener('click', () => {
 window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' || e.code === 'Escape') {
     e.preventDefault();
-    state.empArmed = false;
-    clearBuild();
-    selectTower(null);
+    /* phase 21: layered cancel — EMP targeting, then build, then selection,
+       then unpause. Bug fixed: EMP ring stayed visible after Escape because
+       only the pointermove handler hid it. */
+    if (state.empArmed) {
+      state.empArmed = false;
+      empRing.visible = false;
+    } else if (state.buildType) {
+      clearBuild();
+    } else if (state.selectedTower) {
+      selectTower(null);
+    } else if (state.paused) {
+      state.paused = false;
+    }
+    if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
     el.hint.classList.remove('show');
     hintTimer = 0;
     hintSticky = false;
