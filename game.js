@@ -1826,6 +1826,9 @@ const el = {
   sellBtn: document.getElementById('sellBtn'),
   hint: document.getElementById('hint'),
   tutorialGuide: document.getElementById('tutorialGuide'),
+  activeRules: document.getElementById('activeRules'),
+  ruleChoice: document.getElementById('ruleChoice'),
+  ruleCards: document.getElementById('ruleCards'),
   tutorialTitle: document.getElementById('tutorialTitle'),
   tutorialSub: document.getElementById('tutorialSub'),
   tutorialSkip: document.getElementById('tutorialSkip'),
@@ -1908,7 +1911,11 @@ const state = {
   spammerWarned: false,
   elapsed: 0,
   empCd: 0, overCd: 0, repairCd: 0, overUntil: -1, empArmed: false,
-  usage: {}, adaptedType: null
+  usage: {}, adaptedType: null,
+  /* phase 30: between-wave rule choice — multipliers stack for the level */
+  rules: { damageMul: 1, rangeMul: 1, fireMul: 1, abilityCdMul: 1,
+           patchCostMul: 1, patchResistBonus: 0, killCreditMul: 1, towerCostMul: 1 },
+  activeRules: [], choiceOpen: false, pendingChoices: []
 };
 
 /* phase 29: adaptive enemies — the swarm learns. Usage (damage dealt,
@@ -1938,6 +1945,83 @@ function adaptedLabel() {
   if (state.adaptedType === 'frost') return '-30% ' + name + ' SLOW';
   if (state.adaptedType === 'purifier') return '-30% ' + name + ' AURA';
   return '-30% ' + name + ' DMG';
+}
+
+/* phase 30: rule cards — pick 1 of 3 after each cleared wave (not final).
+   Every card is a gain AND a loss; effects stack for the rest of the level. */
+const RULE_CARDS = [
+  { key: 'overdrive', name: 'OVERDRIVE', gain: '+25% tower damage', loss: '\u221215% tower range',
+    apply: (r) => { r.damageMul *= 1.25; r.rangeMul *= 0.85; } },
+  { key: 'longshot', name: 'LONG SHOTS', gain: '+20% tower range', loss: '\u221215% tower damage',
+    apply: (r) => { r.rangeMul *= 1.20; r.damageMul *= 0.85; } },
+  { key: 'bounty', name: 'BLOOD MONEY', gain: '+120 credits now', loss: '\u221210 core HP now',
+    apply: () => { state.credits += 120; state.creditsEarned += 120;
+                   state.coreHp = Math.max(1, state.coreHp - 10); } },
+  { key: 'rapid', name: 'RAPID PROTOCOL', gain: '+25% fire rate', loss: 'ability cooldowns +40%',
+    apply: (r) => { r.fireMul *= 1.25; r.abilityCdMul *= 1.40; } },
+  { key: 'hardened', name: 'HARDENED PATCHES', gain: 'patches +15% resist', loss: 'patch cost +50%',
+    apply: (r) => { r.patchResistBonus += 0.15; r.patchCostMul *= 1.50; } },
+  { key: 'opensource', name: 'OPEN SOURCE', gain: 'patch cost \u221240%', loss: '\u221210% fire rate',
+    apply: (r) => { r.patchCostMul *= 0.60; r.fireMul *= 0.90; } },
+  { key: 'greed', name: 'GREED PROTOCOL', gain: '+50% kill credits', loss: 'towers cost +20%',
+    apply: (r) => { r.killCreditMul *= 1.50; r.towerCostMul *= 1.20; } },
+  { key: 'fortify', name: 'FORTIFY', gain: '+30 core HP now', loss: '\u221215% fire rate',
+    apply: (r) => { state.coreHp = Math.min(CORE_MAX_HP, state.coreHp + 30); r.fireMul *= 0.85; } }
+];
+function patchCost(key) { return Math.round(PATCHES[key].cost * state.rules.patchCostMul); }
+function towerCost(type) { return Math.round(TOWER_TYPES[type].cost * state.rules.towerCostMul); }
+function abilityCd(kind) { return ABILITIES[kind].cd * state.rules.abilityCdMul; }
+
+function offerRuleChoice() {
+  if (state.choiceOpen || state.over) return;
+  const pool = RULE_CARDS.slice();
+  const picks = [];
+  while (picks.length < 3 && pool.length) {
+    picks.push(pool.splice(Math.floor(Math.random() * pool.length), 1)[0]);
+  }
+  state.pendingChoices = picks;
+  state.choiceOpen = true;
+  disarmEmp(); clearBuild(); selectTower(null);
+  el.ruleCards.innerHTML = '';
+  picks.forEach((card, i) => {
+    const btn = document.createElement('button');
+    btn.className = 'rule-card';
+    btn.dataset.index = String(i);
+    btn.innerHTML = '<span class="rule-card-key">' + (i + 1) + '</span>' +
+      '<div class="rule-card-name">' + card.name + '</div>' +
+      '<div class="rule-gain">\u25b2 ' + card.gain + '</div>' +
+      '<div class="rule-loss">\u25bc ' + card.loss + '</div>';
+    btn.addEventListener('click', () => pickRule(i));
+    el.ruleCards.appendChild(btn);
+  });
+  el.ruleChoice.classList.remove('hidden');
+  Audio.ui();
+  syncUI();
+}
+
+function pickRule(i) {
+  if (!state.choiceOpen) return;
+  const card = state.pendingChoices[i];
+  if (!card) return;
+  card.apply(state.rules);
+  state.activeRules.push(card);
+  state.pendingChoices = [];
+  state.choiceOpen = false;
+  el.ruleChoice.classList.add('hidden');
+  for (const t of towers) recomputeTower(t);
+  renderActiveRules();
+  showBanner('RULE: ' + card.name, '\u25b2 ' + card.gain + '  \u00b7  \u25bc ' + card.loss, false);
+  addLog('\u2696 Rule chosen: ' + card.name + ' (' + card.gain + ' / ' + card.loss + ')', 'good');
+  Audio.upgrade();
+  if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+  syncUI();
+}
+
+function renderActiveRules() {
+  if (!el.activeRules) return;
+  el.activeRules.innerHTML = state.activeRules
+    .map((c) => '<span class="rule-chip">\u2696 ' + c.name + '</span>').join('');
+  el.activeRules.classList.toggle('hidden', state.activeRules.length === 0);
 }
 
 const enemies = [];
@@ -2296,15 +2380,17 @@ function recomputeTower(tower) {
     if (p.immune) immune = true;
   }
   tower.immune = immune;
-  tower.resist = immune ? 1 : Math.min(RESIST_CAP, resist);
+  const hasPatch = PATCH_ORDER.some((k) => tower.patches[k]);
+  tower.resist = immune ? 1 : Math.min(RESIST_CAP,
+    resist + (hasPatch ? state.rules.patchResistBonus : 0));
   tower.fireRateMul = fireMul;
   tower.rangeMul = rangeMul;
 
   /* level gains stack multiplicatively with the patch penalties */
   const lv = tower.level - 1;
-  tower.fireInterval = tower.def.rate / (fireMul * LEVEL_RATE[lv]);
-  tower.range = tower.def.range * rangeMul * LEVEL_RANGE[lv];
-  tower.damage = tower.def.damage * LEVEL_DAMAGE[lv];
+  tower.fireInterval = tower.def.rate / (fireMul * LEVEL_RATE[lv] * state.rules.fireMul);
+  tower.range = tower.def.range * rangeMul * LEVEL_RANGE[lv] * state.rules.rangeMul;
+  tower.damage = tower.def.damage * LEVEL_DAMAGE[lv] * state.rules.damageMul;
   if (tower.type === 'frost') {
     tower.slow = FROST_SLOW[lv];
     tower.slowDur = FROST_SLOW_DUR[lv];
@@ -2473,12 +2559,13 @@ function buyPatch(key) {
   const tower = state.selectedTower;
   const p = PATCHES[key];
   if (!tower || !p || tower.patches[key] || state.over) return;
-  if (state.credits < p.cost) {
+  const cost = patchCost(key);
+  if (state.credits < cost) {
     Audio.error();
-    setHint('NOT ENOUGH CREDITS (' + p.cost + ' NEEDED)');
+    setHint('NOT ENOUGH CREDITS (' + cost + ' NEEDED)');
     return;
   }
-  state.credits -= p.cost;
+  state.credits -= cost;
   tower.patches[key] = true;
   recomputeTower(tower);
   const wasCompromised = tower.compromised;
@@ -3924,8 +4011,9 @@ function killEnemy(e, reward) {
   }
   e.mesh.visible = false;
   if (reward) {
-    state.credits += e.def.reward;
-    state.creditsEarned += e.def.reward;
+    const rewardCr = Math.round(e.def.reward * state.rules.killCreditMul);
+    state.credits += rewardCr;
+    state.creditsEarned += rewardCr;
     state.kills++;
     if (!e.def.boss) Audio.death(e.kind);
   }
@@ -4169,7 +4257,7 @@ function buildWaveQueue(data) {
 }
 
 function startWave() {
-  if (!state.running || state.over || wave.active || wave.index >= WAVES_PER_LEVEL) return;
+  if (!state.running || state.over || state.choiceOpen || wave.active || wave.index >= WAVES_PER_LEVEL) return;
   tutorialOnWaveStart();
   wave.index++;
   const data = WAVE_TABLE[wave.index - 1];
@@ -4245,6 +4333,7 @@ function updateWave(dt) {
       TOWER_TYPES[adapted].name + ' (' + adaptedLabel() + ') \u2014 diversify!', 'bad');
     Audio.waveClear();
     syncUI();
+    offerRuleChoice(); /* phase 30: hard choice between waves */
   }
 }
 
@@ -4432,9 +4521,9 @@ function updatePanel() {
     const def = PATCHES[key];
     const owned = !!t.patches[key];
     btn.querySelector('.patch-name').textContent = def.name;
-    btn.querySelector('.patch-cost').textContent = owned ? 'INSTALLED' : '\u25c6 ' + def.cost;
+    btn.querySelector('.patch-cost').textContent = owned ? 'INSTALLED' : '\u25c6 ' + patchCost(key);
     btn.classList.toggle('owned', owned);
-    btn.classList.toggle('poor', !owned && state.credits < def.cost);
+    btn.classList.toggle('poor', !owned && state.credits < patchCost(key));
     btn.disabled = owned;
   }
 
@@ -4451,14 +4540,16 @@ function tryPlaceAt(col, row) {
     setHint('INVALID CELL — PLACE ON EMPTY GROUND');
     return;
   }
-  if (state.credits < def.cost) {
+  const cost = towerCost(type);
+  if (state.credits < cost) {
     Audio.error();
-    setHint('NOT ENOUGH CREDITS (' + def.cost + ' NEEDED)');
+    setHint('NOT ENOUGH CREDITS (' + cost + ' NEEDED)');
     return;
   }
-  state.credits -= def.cost;
+  state.credits -= cost;
   state.towersBuilt++;
   const tower = createTower(type, col, row);
+  tower.invested = cost;
   tower.mesh.scale.setScalar(0.4);
   tower.buildT = 0;
   spawnParticles(tower.mesh.position, 8, fxMats.cyan, 1, 0.6);
@@ -4470,7 +4561,7 @@ function tryPlaceAt(col, row) {
     tutorialOnBuild();
   }
   syncUI();
-  if (state.credits < def.cost) clearBuild();
+  if (state.credits < towerCost(type)) clearBuild();
 }
 
 /* ============================ 14. UI SYNC ============================ */
@@ -4688,7 +4779,7 @@ function syncUI() {
     waveDisabled = true;
   } else {
     waveLabel = 'START WAVE ' + (wave.index + 1);
-    waveDisabled = !state.running || state.over;
+    waveDisabled = !state.running || state.over || state.choiceOpen;
   }
   if (lastUI.waveLabel !== waveLabel) {
     lastUI.waveLabel = waveLabel;
@@ -4717,7 +4808,7 @@ function syncUI() {
 
   for (const card of shopCards) {
     const def = TOWER_TYPES[card.dataset.type];
-    card.classList.toggle('poor', state.credits < def.cost);
+    card.classList.toggle('poor', state.credits < towerCost(card.dataset.type));
   }
 
   let compromised = 0;
@@ -4821,7 +4912,7 @@ function syncAbilityUI() {
     btn.classList.toggle('armed', kind === 'emp' && state.empArmed);
     btn.classList.toggle('active', kind === 'overclock' && overclockActive());
     btn.classList.toggle('cooling', cd > 0);
-    btn.style.setProperty('--cdk', cd > 0 ? String(1 - cd / ABILITIES[kind].cd) : '1');
+    btn.style.setProperty('--cdk', cd > 0 ? String(1 - cd / abilityCd(kind)) : '1');
     if (cdEl.textContent !== label) cdEl.textContent = label;
   }
 }
@@ -4841,7 +4932,7 @@ function armEmp() {
 
 function castEmp(point) {
   disarmEmp();
-  state.empCd = ABILITIES.emp.cd;
+  state.empCd = abilityCd('emp');
   const r2 = ABILITIES.emp.radius * ABILITIES.emp.radius;
   let hit = 0;
   for (const e of enemies) {
@@ -4866,7 +4957,7 @@ function castEmp(point) {
 
 function castOverclock() {
   if (!state.running || state.over || state.overCd > 0 || overclockActive() || !enemies.some((e) => e.alive)) { Audio.error(); if (state.running && !enemies.some((e) => e.alive)) setHint('OVERCLOCK NEEDS ENEMIES ON THE FIELD'); return; }
-  state.overCd = ABILITIES.overclock.cd;
+  state.overCd = abilityCd('overclock');
   state.overUntil = state.elapsed + ABILITIES.overclock.dur;
   for (const t of towers) spawnPulse(t.mesh.position, 1.5, 0xffa53d, { life: 0.5, from: 0.3, opacity: 0.8 });
   Audio.upgrade();
@@ -4880,7 +4971,7 @@ function castRepair() {
   state.credits -= ABILITIES.repair.cost;
   const healed = Math.min(ABILITIES.repair.hp, CORE_MAX_HP - state.coreHp);
   state.coreHp += healed;
-  state.repairCd = ABILITIES.repair.cd;
+  state.repairCd = abilityCd('repair');
   spawnPulse(coreGroup.position, 2.6, 0x8dff9e, { life: 0.7, from: 0.25, opacity: 0.9 });
   spawnParticles(coreGroup.position, 20, fxMats.green, 1.4, 0.6, { up: 1.6 });
   Audio.purify();
@@ -4964,7 +5055,7 @@ function updateGhost() {
     return;
   }
 
-  const valid = canBuildAt(col, row) && state.credits >= TOWER_TYPES[state.buildType].cost;
+  const valid = canBuildAt(col, row) && state.credits >= towerCost(state.buildType);
   const g = ghosts[state.buildType];
   Object.keys(ghosts).forEach((k) => { ghosts[k].group.visible = false; });
   g.group.visible = true;
@@ -5133,7 +5224,7 @@ el.speedBtn.addEventListener('click', () => {
 });
 
 function togglePause() {
-  if (!state.running || state.over) return;
+  if (!state.running || state.over || state.choiceOpen) return;
   state.paused = !state.paused;
   Audio.ui();
   syncUI();
@@ -5155,6 +5246,7 @@ el.muteBtn.addEventListener('click', () => {
 let lastEscapeHandledAt = 0;
 let lastEscapeKeydownAt = -10000;
 function handleEscape(e, isKeyup) {
+  if (state.choiceOpen) return; /* a rule must be picked — no softlock, no skip */
   const now = performance.now();
   /* keyup is only a fallback for a missed keydown: if this press's keydown
      was handled (however slow the session), its keyup must not re-fire */
@@ -5185,6 +5277,14 @@ window.addEventListener('keyup', (e) => { if (isEscape(e)) handleEscape(e, true)
 
 window.addEventListener('keydown', (e) => {
   if (isEscape(e)) return; /* handled above */
+  if (state.choiceOpen) {
+    if (e.key === '1' || e.key === '2' || e.key === '3') {
+      e.preventDefault();
+      Audio.init();
+      pickRule(Number(e.key) - 1);
+    }
+    return; /* nothing else while choosing */
+  }
   if (!state.running) return;
   if (e.code === 'Space') {
     e.preventDefault();
@@ -5246,6 +5346,7 @@ function clearWorld() {
 }
 
 function winGame() {
+  state.choiceOpen = false; el.ruleChoice.classList.add('hidden');
   disarmEmp(); clearHint(); hideBanner();
   state.over = true;
   state.won = true;
@@ -5285,6 +5386,7 @@ function winGame() {
 
 function loseGame() {
   if (state.over) return;
+  state.choiceOpen = false; el.ruleChoice.classList.add('hidden');
   disarmEmp(); clearHint(); hideBanner();
   state.over = true;
   state.won = false;
@@ -5485,7 +5587,7 @@ function animate() {
   requestAnimationFrame(animate);
   const raw = Math.min(clock.getDelta(), 0.06);
 
-  if (state.running && !state.paused && !state.over) {
+  if (state.running && !state.paused && !state.over && !state.choiceOpen) {
     try {
       update(raw * state.speed);
     } catch (err) {
