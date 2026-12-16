@@ -242,7 +242,7 @@ const LEVELS = {
   },
   3: {
     id: 3, name: 'SPIRAL', mapId: 3, startCredits: 440,
-    hpMul: 1.5, bossHp: 1200,
+    hpMul: 1.5, bossHp: 1050,
     tagline: 'Spiral in to the core',
     waves: [
       { interval: 0.82, groups: [['runner', 9], ['sprinter', 6], ['spammer', 1], ['splitter', 2]] },
@@ -250,13 +250,13 @@ const LEVELS = {
       {
         interval: 0.58,
         groups: [['runner', 7], ['sprinter', 8], ['spammer', 2], ['tank', 2], ['aegis', 2], ['splitter', 2]],
-        boss: { kind: 'overlord', at: 3.0, hp: 1200 }
+        boss: { kind: 'overlord', at: 3.0, hp: 1050 }
       }
     ]
   },
   4: {
     id: 4, name: 'CROSSFIRE', mapId: 4, startCredits: 640,
-    hpMul: 1.65, bossHp: 1400,
+    hpMul: 1.65, bossHp: 1200,
     tagline: 'Zigzag cross · build two clusters',
     waves: [
       { interval: 0.78, groups: [['runner', 9], ['sprinter', 8], ['spammer', 1], ['aegis', 1], ['splitter', 3]] },
@@ -264,7 +264,7 @@ const LEVELS = {
       {
         interval: 0.54,
         groups: [['runner', 8], ['sprinter', 8], ['spammer', 2], ['tank', 2], ['aegis', 2], ['splitter', 3]],
-        boss: { kind: 'overlord', at: 3.0, hp: 1400 }
+        boss: { kind: 'overlord', at: 3.0, hp: 1200 }
       }
     ]
   }
@@ -4026,7 +4026,7 @@ function createEnemyVisual(kind) {
   return { group, barY, bubble, bubbleMat, anim };
 }
 
-/* hpOverride (phase 5): used by the wave-12 finale OVERLORD for its explicit 1400 HP */
+/* hpOverride: explicit per-level OVERLORD HP from the wave table */
 function spawnEnemy(kind, hpOverride) {
   const def = ENEMY_TYPES[kind];
   const vis = createEnemyVisual(kind);
