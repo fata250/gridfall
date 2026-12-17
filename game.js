@@ -1452,8 +1452,8 @@ const Audio = (() => {
       master = ctx.createGain();
       master.gain.value = muted ? 0 : 0.55;
       master.connect(comp);
-      sfxBus = ctx.createGain(); sfxBus.gain.value = 0.9; sfxBus.connect(master);
-      musicBus = ctx.createGain(); musicBus.gain.value = 1.0; musicBus.connect(master);
+      sfxBus = ctx.createGain(); sfxBus.gain.value = 0.72; sfxBus.connect(master);
+      musicBus = ctx.createGain(); musicBus.gain.value = 0.55; musicBus.connect(master);
       resumeCtx();
 
       const len = Math.floor(ctx.sampleRate * 1.2);
@@ -1489,7 +1489,7 @@ const Audio = (() => {
       osc.frequency.setValueAtTime(freq, t);
       if (slideTo) osc.frequency.exponentialRampToValueAtTime(Math.max(20, slideTo), t + dur);
       g.gain.setValueAtTime(0.0001, t);
-      g.gain.exponentialRampToValueAtTime(gain, t + Math.min(0.012, dur * 0.25));
+      g.gain.exponentialRampToValueAtTime(gain, t + Math.min(0.035, dur * 0.4));
       g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
       osc.connect(g).connect(bus || sfxBus);
       osc.start(t);
@@ -1512,7 +1512,7 @@ const Audio = (() => {
       f.Q.value = q;
       const g = ctx.createGain();
       g.gain.setValueAtTime(0.0001, t);
-      g.gain.exponentialRampToValueAtTime(gain, t + 0.008);
+      g.gain.exponentialRampToValueAtTime(gain, t + 0.02);
       g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
       src.connect(f).connect(g).connect(sfxBus);
       src.start(t, Math.random() * 0.5);
@@ -1538,47 +1538,47 @@ const Audio = (() => {
         const g = ctx.createGain();
         g.gain.value = 0.0001;
         const lp = ctx.createBiquadFilter();
-        lp.type = 'lowpass'; lp.frequency.value = 950; lp.Q.value = 0.4;
+        lp.type = 'lowpass'; lp.frequency.value = 520; lp.Q.value = 0.3;
         // A2 E3 B3 E4 — open, slightly tense
-        [[110, 'sine', 0.5], [164.8, 'triangle', 0.32], [246.9, 'sine', 0.22], [329.6, 'sine', 0.16], [440, 'triangle', 0.08], [659.3, 'sine', 0.045]]
+        [[110, 'sine', 0.42], [164.8, 'sine', 0.24], [220, 'sine', 0.14], [329.6, 'sine', 0.06]]
           .forEach(([f, type, lvl]) => {
             const o = ctx.createOscillator(); o.type = type; o.frequency.value = f;
-            o.detune.value = (Math.random() - 0.5) * 7;
+            o.detune.value = (Math.random() - 0.5) * 4;
             const og = ctx.createGain(); og.gain.value = lvl;
             o.connect(og).connect(lp); o.start();
           });
-        const lfo = ctx.createOscillator(); lfo.type = 'sine'; lfo.frequency.value = 0.07;
-        const lfoG = ctx.createGain(); lfoG.gain.value = 190;
+        const lfo = ctx.createOscillator(); lfo.type = 'sine'; lfo.frequency.value = 0.035;
+        const lfoG = ctx.createGain(); lfoG.gain.value = 65;
         lfo.connect(lfoG).connect(lp.frequency); lfo.start();
         lp.connect(g).connect(musicBus);
 
         /* bass pulse: 55Hz sine chopped by a 2Hz gate, gain set by wave state */
         const bass = ctx.createOscillator(); bass.type = 'sine'; bass.frequency.value = 55;
         const bassTone = ctx.createOscillator(); bassTone.type = 'triangle'; bassTone.frequency.value = 110;
-        const bassToneG = ctx.createGain(); bassToneG.gain.value = 0.25;
-        const gate = ctx.createGain(); gate.gain.value = 0.5;
-        const gateLfo = ctx.createOscillator(); gateLfo.type = 'square'; gateLfo.frequency.value = 2;
-        const gateDepth = ctx.createGain(); gateDepth.gain.value = 0.5;
+        const bassToneG = ctx.createGain(); bassToneG.gain.value = 0.1;
+        const gate = ctx.createGain(); gate.gain.value = 0.68;
+        const gateLfo = ctx.createOscillator(); gateLfo.type = 'sine'; gateLfo.frequency.value = 0.45;
+        const gateDepth = ctx.createGain(); gateDepth.gain.value = 0.24;
         gateLfo.connect(gateDepth).connect(gate.gain);
         const bassGain = ctx.createGain(); bassGain.gain.value = 0.0001;
         bass.connect(gate); bassTone.connect(bassToneG).connect(gate);
         gate.connect(bassGain).connect(musicBus);
         bass.start(); bassTone.start(); gateLfo.start();
 
-        ambient = { g, bassGain, padOscillators: 6, bassOscillators: 2 };
+        ambient = { g, bassGain, padOscillators: 4, bassOscillators: 2 };
       }
       const t = ctx.currentTime;
       ambient.g.gain.cancelScheduledValues(t);
       ambient.g.gain.setValueAtTime(Math.max(0.0001, ambient.g.gain.value), t);
-      ambient.g.gain.exponentialRampToValueAtTime(0.13, t + 1.2);
+      ambient.g.gain.exponentialRampToValueAtTime(0.07, t + 2.2);
       ambientOn = true;
       if (!arpTimer) {
-        const arpNotes = [440, 523.25, 659.25, 587.33, 523.25, 493.88];
+        const arpNotes = [220, 0, 261.63, 0, 329.63, 0, 246.94, 0];
         arpTimer = setInterval(() => {
           if (!ambientOn || muted || !ctx || ctx.state !== 'running') return;
-          tone(arpNotes[arpStep % arpNotes.length], 1.4, 'sine', 0.022, 0, 0, musicBus);
+          const note = arpNotes[arpStep % arpNotes.length]; if (note) tone(note, 3.2, 'sine', 0.009, 0, 0, musicBus);
           arpStep++;
-        }, 2400);
+        }, 5200);
       }
       applyBassLevel();
     } catch (e) { /* ignore */ }
@@ -1590,7 +1590,7 @@ const Audio = (() => {
       const t = ctx.currentTime;
       ambient.bassGain.gain.cancelScheduledValues(t);
       ambient.bassGain.gain.setValueAtTime(Math.max(0.0001, ambient.bassGain.gain.value), t);
-      ambient.bassGain.gain.exponentialRampToValueAtTime(waveActive ? 0.085 : 0.028, t + (waveActive ? 0.8 : 0.5));
+      ambient.bassGain.gain.exponentialRampToValueAtTime(waveActive ? 0.04 : 0.014, t + (waveActive ? 0.8 : 0.5));
     } catch (e) { /* ignore */ }
   }
 
@@ -1623,19 +1623,19 @@ const Audio = (() => {
       const osc = ctx.createOscillator();
       const g = ctx.createGain();
       const lp = ctx.createBiquadFilter();
-      lp.type = 'lowpass'; lp.frequency.value = boss ? 900 : 1600;
-      osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime(boss ? 110 : 300, t);
-      osc.frequency.exponentialRampToValueAtTime(boss ? 330 : 840, t + dur);
+      lp.type = 'lowpass'; lp.frequency.value = boss ? 650 : 900;
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(boss ? 110 : 220, t);
+      osc.frequency.exponentialRampToValueAtTime(boss ? 262 : 494, t + dur);
       g.gain.setValueAtTime(0.0001, t);
-      g.gain.exponentialRampToValueAtTime(boss ? 0.06 : 0.04, t + dur * 0.85);
+      g.gain.exponentialRampToValueAtTime(boss ? 0.038 : 0.024, t + dur * 0.85);
       g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
       osc.connect(lp).connect(g).connect(sfxBus);
       osc.start(t);
       osc.stop(t + dur + 0.03);
       // data-glitch chirps riding the rise
       for (let i = 0; i < 4; i++) {
-        tone(900 + Math.random() * 1400, 0.04, 'square', 0.018, 300, 0.12 + i * 0.17);
+        tone(520 + Math.random() * 420, 0.05, 'sine', 0.007, 340, 0.12 + i * 0.17);
       }
     } catch (e) { /* ignore */ }
   }
@@ -1680,33 +1680,33 @@ const Audio = (() => {
         if (!throttle('shoot-cannon', 0.09)) return;
         thump(120, 0.28, 0.22);
         noise(0.22, 0.2, 900, 0.6, 'lowpass', 0, 160);
-        tone(210, 0.12, 'square', 0.06, 70);
+        tone(190, 0.12, 'triangle', 0.032, 70);
       } else if (type === 'frost') {
         if (!throttle('shoot-frost', 0.35)) return;
-        tone(1568, 0.3, 'sine', 0.035, 2349);
-        tone(2093, 0.24, 'sine', 0.022, 3136, 0.05);
-        noise(0.3, 0.02, 5200, 2.5, 'highpass');
+        tone(880, 0.32, 'sine', 0.02, 1174);
+        tone(1174, 0.26, 'sine', 0.011, 1568, 0.05);
+        noise(0.3, 0.009, 2400, 1.2, 'bandpass');
       } else if (type === 'purifier') {
         if (!throttle('shoot-purifier', 0.4)) return;
-        tone(523, 0.35, 'sine', 0.04, 784);
-        tone(1046, 0.3, 'sine', 0.02, 1568, 0.04);
+        tone(392, 0.38, 'sine', 0.024, 523);
+        tone(784, 0.32, 'sine', 0.01, 1046, 0.04);
       } else if (type === 'rover') {
-        if (!throttle('shoot-rover', 0.06)) return;
-        const base = 560 + Math.random() * 120;
-        tone(base, 0.08, 'sawtooth', 0.04, base * 0.5);
-        noise(0.04, 0.03, 2600, 1.4, 'highpass');
+        if (!throttle('shoot-rover', 0.09)) return;
+        const base = 370 + Math.random() * 70;
+        tone(base, 0.09, 'triangle', 0.022, base * 0.62);
+        noise(0.04, 0.012, 1500, 0.9, 'bandpass');
       } else { /* sentry: zap + click */
-        if (!throttle('shoot-sentry', 0.045)) return;
-        const base = 820 + Math.random() * 160;
-        tone(base, 0.07, 'square', 0.045, base * 0.45);
-        tone(base * 2, 0.04, 'sine', 0.02, base);
-        noise(0.03, 0.025, 3400, 1.2, 'highpass');
+        if (!throttle('shoot-sentry', 0.075)) return;
+        const base = 500 + Math.random() * 90;
+        tone(base, 0.08, 'triangle', 0.024, base * 0.6);
+        tone(base * 1.5, 0.05, 'sine', 0.008, base);
+        noise(0.03, 0.01, 1700, 0.9, 'bandpass');
       }
     },
     hit() {
       if (!throttle('hit', 0.07)) return;
-      noise(0.045, 0.035, 2400, 1.4);
-      tone(1900 + Math.random() * 700, 0.03, 'sine', 0.012, 900);
+      noise(0.045, 0.018, 1350, 1);
+      tone(820 + Math.random() * 320, 0.035, 'sine', 0.006, 560);
     },
 
     /* explosion scaled by enemy kind */
@@ -1715,76 +1715,76 @@ const Audio = (() => {
       const big = kind === 'tank';
       thump(big ? 95 : 130, big ? 0.5 : 0.3, big ? 0.26 : 0.15);
       noise(big ? 0.55 : 0.32, big ? 0.24 : 0.14, big ? 700 : 1100, 0.5, 'lowpass', 0, 120);
-      noise(0.12, 0.06, 3000, 0.8, 'highpass');
-      if (kind === 'spammer') tone(740, 0.22, 'square', 0.05, 140, 0.02); // signal dies
+      noise(0.12, 0.028, 1700, 0.8, 'bandpass');
+      if (kind === 'spammer') tone(523, 0.24, 'triangle', 0.03, 147, 0.02); // signal dies
     },
     coreHit(dmg = 10, boss = false) {
       const s = Math.min(1, 0.45 + dmg / 45);
       thump(78, 0.65, 0.34 * s + (boss ? 0.1 : 0));
       noise(0.45, 0.26 * s, 520, 0.5, 'lowpass', 0, 90);
       tone(196, 0.4, 'sawtooth', 0.07 * s, 65);
-      tone(1244, 0.3, 'sine', 0.03, 622, 0.03); // core alarm ping
+      tone(784, 0.32, 'sine', 0.018, 523, 0.03); // core alarm ping
     },
 
     place() {
       thump(160, 0.16, 0.14);
       noise(0.09, 0.08, 1400, 0.7, 'lowpass', 0, 300);
-      tone(523, 0.08, 'square', 0.06);
-      tone(784, 0.12, 'square', 0.055, 0, 0.07);
+      tone(440, 0.09, 'triangle', 0.04);
+      tone(659, 0.13, 'triangle', 0.036, 0, 0.07);
     },
     sell() {
       tone(784, 0.09, 'triangle', 0.07);
       tone(587, 0.1, 'triangle', 0.06, 0, 0.07);
       tone(392, 0.16, 'triangle', 0.06, 0, 0.14);
-      noise(0.08, 0.03, 4200, 2, 'highpass', 0.05);
+      noise(0.08, 0.014, 2400, 1.2, 'bandpass', 0.05);
     },
     error() {
       if (!throttle('error', 0.15)) return;
-      tone(185, 0.13, 'square', 0.08, 147);
-      tone(147, 0.16, 'square', 0.07, 110, 0.09);
+      tone(185, 0.14, 'triangle', 0.05, 147);
+      tone(147, 0.17, 'triangle', 0.045, 110, 0.09);
     },
     ui() {
       if (!throttle('ui', 0.04)) return;
-      tone(1046, 0.04, 'sine', 0.035, 1318);
+      tone(784, 0.05, 'sine', 0.02, 988);
     },
     patch() {
-      [659, 880, 1318].forEach((f, i) => tone(f, 0.14, 'triangle', 0.055, 0, i * 0.06));
-      noise(0.16, 0.02, 6000, 2, 'highpass');
+      [523, 659, 880].forEach((f, i) => tone(f, 0.16, 'triangle', 0.038, 0, i * 0.07));
+      noise(0.16, 0.009, 2800, 1.2, 'bandpass');
     },
     block() {
-      tone(1318, 0.1, 'sine', 0.06, 1760);
-      tone(880, 0.14, 'sine', 0.045, 660, 0.07);
-      noise(0.1, 0.03, 3600, 1.5, 'bandpass');
+      tone(880, 0.12, 'sine', 0.036, 1174);
+      tone(659, 0.15, 'sine', 0.03, 523, 0.07);
+      noise(0.1, 0.015, 2100, 1.1, 'bandpass');
     },
     /* injection landed: alarm + digital glitch burst */
     alarm() {
       if (!throttle('alarm', 0.25)) return;
-      tone(233, 0.4, 'sawtooth', 0.09, 117);
-      tone(220, 0.34, 'sawtooth', 0.07, 110, 0.18);
+      tone(233, 0.42, 'triangle', 0.055, 117);
+      tone(220, 0.36, 'triangle', 0.045, 110, 0.18);
       for (let i = 0; i < 6; i++) {
-        tone(400 + Math.random() * 1800, 0.035, 'square', 0.03, 200, i * 0.045);
+        tone(360 + Math.random() * 720, 0.04, 'sine', 0.012, 220, i * 0.045);
       }
-      noise(0.2, 0.05, 1800, 0.8, 'bandpass', 0, 500);
+      noise(0.2, 0.028, 1200, 0.8, 'bandpass', 0, 420);
     },
     flip() {
       if (!throttle('flip', 0.2)) return;
-      tone(392, 0.18, 'sawtooth', 0.07, 98);
+      tone(392, 0.2, 'triangle', 0.045, 110);
       noise(0.14, 0.07, 900, 0.7, 'bandpass', 0, 240);
       thump(90, 0.22, 0.12, 0.02);
     },
     /* cleanse chime: rising bell arpeggio */
     purify() {
       if (!throttle('purify', 0.3)) return;
-      [784, 1046, 1568].forEach((f, i) => {
-        tone(f, 0.34, 'sine', 0.045, 0, i * 0.07);
-        tone(f * 2, 0.18, 'sine', 0.014, 0, i * 0.07);
+      [587, 784, 1046].forEach((f, i) => {
+        tone(f, 0.38, 'sine', 0.03, 0, i * 0.08);
+        tone(f * 1.5, 0.2, 'sine', 0.008, 0, i * 0.08);
       });
-      noise(0.3, 0.018, 7000, 2, 'highpass');
+      noise(0.3, 0.008, 3200, 1.2, 'bandpass');
     },
     upgrade() {
-      [523, 659, 784, 1046].forEach((f, i) => tone(f, 0.16, 'triangle', 0.06, 0, i * 0.065));
+       [440, 523, 659, 784].forEach((f, i) => tone(f, 0.18, 'triangle', 0.042, 0, i * 0.07));
       thump(130, 0.2, 0.1, 0.18);
-      noise(0.2, 0.025, 5000, 2, 'highpass', 0.1);
+      noise(0.2, 0.012, 2800, 1.2, 'bandpass', 0.1);
     },
     injectWindup,
     bossSpawn() {
@@ -1792,7 +1792,7 @@ const Audio = (() => {
       tone(65, 1.2, 'sawtooth', 0.13, 33);
       tone(69, 1.2, 'sawtooth', 0.1, 35, 0.02); // beating dissonance
       noise(0.8, 0.14, 240, 0.5, 'lowpass', 0, 70);
-      tone(466, 0.7, 'square', 0.045, 116, 0.15);
+      tone(392, 0.7, 'triangle', 0.03, 116, 0.15);
       tone(311, 0.9, 'sawtooth', 0.07, 52, 0.42);
     },
     /* heartbeat while boss alive; intensity 0..1 rises as its HP falls */
@@ -1800,26 +1800,26 @@ const Audio = (() => {
       const g = 0.07 + intensity * 0.09;
       thump(52, 0.3, g);
       thump(48, 0.24, g * 0.7, 0.16);
-      if (intensity > 0.55) tone(880, 0.12, 'sine', 0.02, 660, 0.05);
+      if (intensity > 0.55) tone(659, 0.14, 'sine', 0.012, 523, 0.05);
     },
     bossDeath() {
       thump(64, 1.3, 0.4);
       noise(1.1, 0.3, 800, 0.5, 'lowpass', 0, 60);
-      noise(0.35, 0.1, 3400, 0.8, 'highpass');
+      noise(0.35, 0.05, 1900, 0.8, 'bandpass');
       noise(0.7, 0.16, 420, 0.6, 'lowpass', 0.22, 80);
       [392, 523, 659, 784].forEach((f, i) => tone(f, 0.5, 'triangle', 0.07, 0, 0.3 + i * 0.13));
     },
     /* wave horn: stacked saw chord through a swell */
     waveStart() {
-      [196, 294, 392].forEach((f) => tone(f, 0.55, 'sawtooth', 0.045, f * 1.01));
+       [196, 294, 392].forEach((f) => tone(f, 0.6, 'triangle', 0.034, f * 1.01));
       tone(587, 0.4, 'triangle', 0.06, 0, 0.12);
       thump(98, 0.4, 0.14);
-      noise(0.3, 0.03, 1200, 0.7, 'bandpass', 0, 2600);
+      noise(0.3, 0.018, 900, 0.7, 'bandpass', 0, 1600);
     },
     waveClear() {
       [523, 659, 784, 1046].forEach((f, i) => {
         tone(f, 0.34, 'triangle', 0.065, 0, i * 0.085);
-        tone(f * 2, 0.18, 'sine', 0.016, 0, i * 0.085);
+        tone(f * 1.5, 0.2, 'sine', 0.009, 0, i * 0.085);
       });
     },
     victory() {
@@ -1827,8 +1827,8 @@ const Audio = (() => {
         tone(f, 0.6, 'triangle', 0.075, 0, i * 0.14, musicBus);
         tone(f / 2, 0.6, 'sine', 0.05, 0, i * 0.14, musicBus);
       });
-      tone(1568, 1.1, 'sine', 0.05, 0, 0.75, musicBus);
-      noise(0.7, 0.025, 8000, 2, 'highpass', 0.4);
+      tone(1174, 1.2, 'sine', 0.032, 0, 0.75, musicBus);
+      noise(0.7, 0.012, 3600, 1.2, 'bandpass', 0.4);
     },
     defeat() {
       [392, 370, 349, 311].forEach((f, i) => {
