@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>GRIDFALL — Data Core Defense</title>
-  <link rel="stylesheet" href="./style.css?v=40" />
+  <link rel="stylesheet" href="./style.css?v=41" />
 <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🗼</text></svg>"></head>
 <body>
   <div id="viewport"></div>
@@ -47,7 +47,7 @@
         <button id="startWaveBtn" class="btn btn-primary">START WAVE</button>
         <button id="speedBtn" class="btn" title="Toggle speed (2x)">1&times;</button>
         <button id="pauseBtn" class="btn" title="Pause (Space)">&#10074;&#10074;</button>
-        <button id="muteBtn" class="btn" title="Mute (M)">&#9835;</button>
+        <button id="muteBtn" class="btn" title="Sound on — click to mute (M)" aria-pressed="false">&#9835; SOUND ON</button>
       </div>
     </header>
 
@@ -290,7 +290,7 @@
     </section>
   </div>
 
-  <script type="module" src="./game.js?v=40"></script>
+  <script type="module" src="./game.js?v=41"></script>
   <script>
   /* phase 35: TWIST popup wired inline so it works even if game.js is cached/stale or fails */
   (function(){
