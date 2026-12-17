@@ -1453,7 +1453,7 @@ const Audio = (() => {
       master.gain.value = muted ? 0 : 0.55;
       master.connect(comp);
       sfxBus = ctx.createGain(); sfxBus.gain.value = 0.72; sfxBus.connect(master);
-      musicBus = ctx.createGain(); musicBus.gain.value = 0.55; musicBus.connect(master);
+      musicBus = ctx.createGain(); musicBus.gain.value = 0.9; musicBus.connect(master);
       resumeCtx();
 
       const len = Math.floor(ctx.sampleRate * 1.2);
@@ -1538,9 +1538,9 @@ const Audio = (() => {
         const g = ctx.createGain();
         g.gain.value = 0.0001;
         const lp = ctx.createBiquadFilter();
-        lp.type = 'lowpass'; lp.frequency.value = 520; lp.Q.value = 0.3;
+        lp.type = 'lowpass'; lp.frequency.value = 750; lp.Q.value = 0.3;
         // A2 E3 B3 E4 — open, slightly tense
-        [[110, 'sine', 0.42], [164.8, 'sine', 0.24], [220, 'sine', 0.14], [329.6, 'sine', 0.06]]
+        [[110, 'sine', 0.42], [164.8, 'sine', 0.26], [220, 'sine', 0.18], [329.6, 'sine', 0.1]]
           .forEach(([f, type, lvl]) => {
             const o = ctx.createOscillator(); o.type = type; o.frequency.value = f;
             o.detune.value = (Math.random() - 0.5) * 4;
@@ -1570,15 +1570,15 @@ const Audio = (() => {
       const t = ctx.currentTime;
       ambient.g.gain.cancelScheduledValues(t);
       ambient.g.gain.setValueAtTime(Math.max(0.0001, ambient.g.gain.value), t);
-      ambient.g.gain.exponentialRampToValueAtTime(0.07, t + 2.2);
+      ambient.g.gain.exponentialRampToValueAtTime(0.12, t + 1.6);
       ambientOn = true;
       if (!arpTimer) {
-        const arpNotes = [220, 0, 261.63, 0, 329.63, 0, 246.94, 0];
+        const arpNotes = [220, 261.63, 0, 329.63, 246.94, 0, 392, 329.63];
         arpTimer = setInterval(() => {
           if (!ambientOn || muted || !ctx || ctx.state !== 'running') return;
-          const note = arpNotes[arpStep % arpNotes.length]; if (note) tone(note, 3.2, 'sine', 0.009, 0, 0, musicBus);
+          const note = arpNotes[arpStep % arpNotes.length]; if (note) tone(note, 3.2, 'sine', 0.028, 0, 0, musicBus);
           arpStep++;
-        }, 5200);
+        }, 3400);
       }
       applyBassLevel();
     } catch (e) { /* ignore */ }
@@ -1590,7 +1590,7 @@ const Audio = (() => {
       const t = ctx.currentTime;
       ambient.bassGain.gain.cancelScheduledValues(t);
       ambient.bassGain.gain.setValueAtTime(Math.max(0.0001, ambient.bassGain.gain.value), t);
-      ambient.bassGain.gain.exponentialRampToValueAtTime(waveActive ? 0.04 : 0.014, t + (waveActive ? 0.8 : 0.5));
+      ambient.bassGain.gain.exponentialRampToValueAtTime(waveActive ? 0.075 : 0.035, t + (waveActive ? 0.8 : 0.5));
     } catch (e) { /* ignore */ }
   }
 
@@ -5053,7 +5053,9 @@ function syncUI() {
   if (lastUI.muted !== Audio.muted) {
     lastUI.muted = Audio.muted;
     el.muteBtn.classList.toggle('muted', Audio.muted);
-    el.muteBtn.innerHTML = Audio.muted ? '&#9834;&#8416;' : '&#9835;';
+    el.muteBtn.innerHTML = Audio.muted ? '&#9834;&#8416; SOUND OFF' : '&#9835; SOUND ON';
+    el.muteBtn.setAttribute('aria-pressed', Audio.muted ? 'true' : 'false');
+    el.muteBtn.title = Audio.muted ? 'Sound off — click to unmute (M)' : 'Sound on — click to mute (M)';
   }
 
   for (const card of shopCards) {
