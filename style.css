@@ -1501,3 +1501,11 @@ html, body {
   color:#fff; background:rgba(255,74,99,.38); border-color:var(--red);
   box-shadow:0 0 12px rgba(255,74,99,.45); outline:none;
 }
+
+/* phase 43 (Ramzi): prominent MOVE button in Rover panel; panel closes
+   when armed so it never blocks choosing the destination. */
+.btn-move{width:100%;margin-top:10px;padding:11px 8px;border:1px solid #c86bff;
+ background:linear-gradient(180deg,rgba(200,107,255,.28),rgba(200,107,255,.12));
+ color:#f3e2ff;font:700 12px/1.25 inherit;letter-spacing:.12em;cursor:pointer;
+ box-shadow:0 0 18px rgba(200,107,255,.35)}
+.btn-move:hover,.btn-move:focus-visible{background:rgba(200,107,255,.38);outline:2px solid #e9c6ff}
