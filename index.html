@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>GRIDFALL — Data Core Defense</title>
-  <link rel="stylesheet" href="./style.css?v=39" />
+  <link rel="stylesheet" href="./style.css?v=40" />
 <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🗼</text></svg>"></head>
 <body>
   <div id="viewport"></div>
@@ -144,7 +144,10 @@
           <div id="panelKind" class="panel-kind">AGENT &middot; LV1</div>
           <div id="panelName" class="panel-name">SENTRY</div>
         </div>
-        <div id="panelBadge" class="rule-badge">FIRST</div>
+        <div class="panel-head-actions">
+          <div id="panelBadge" class="rule-badge">FIRST</div>
+          <button id="panelCloseBtn" class="panel-close-btn" type="button" title="Close panel (Esc)" aria-label="Close tower panel">&times;</button>
+        </div>
       </div>
       <div id="panelStats" class="panel-stats"></div>
       <div id="ruleLabel" class="panel-label">RULE // TARGET PRIORITY</div>
@@ -287,7 +290,7 @@
     </section>
   </div>
 
-  <script type="module" src="./game.js?v=39"></script>
+  <script type="module" src="./game.js?v=40"></script>
   <script>
   /* phase 35: TWIST popup wired inline so it works even if game.js is cached/stale or fails */
   (function(){
