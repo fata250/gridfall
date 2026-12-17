@@ -185,7 +185,8 @@ html, body {
 .btn-big:hover { background: rgba(79, 230, 255, 0.32); }
 
 #speedBtn.active { border-color: var(--amber); color: var(--amber); box-shadow: 0 0 12px rgba(255, 194, 90, 0.35); }
-#muteBtn.muted { color: var(--text-dim); border-color: rgba(123, 147, 168, 0.35); }
+#muteBtn { min-width: 118px; color: #7dffb0; border-color: rgba(80, 255, 160, 0.55); }
+#muteBtn.muted { color: #ff7d9c; border-color: rgba(255, 80, 120, 0.65); background: rgba(255, 60, 100, 0.12); }
 
 /* ============================ boss bar ============================ */
 
