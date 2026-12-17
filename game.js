@@ -113,7 +113,12 @@ function round5(n) { return Math.round(n / 5) * 5; }
 
 function upgradeCost(tower) {
   if (!tower || tower.level >= LEVEL_MAX) return 0;
-  return round5(tower.def.cost * UPGRADE_COST_MUL[tower.level]);
+  /* phase 32: Greed Protocol's tower-cost multiplier applies to upgrades
+     too, and this same function feeds the button label — displayed = charged.
+     Sell refunds 60% of tower.invested, which only ever accumulates the
+     actually-charged build/upgrade prices, so it stays truthful as well. */
+  const mul = (typeof state !== 'undefined' && state.rules) ? state.rules.towerCostMul : 1;
+  return round5(tower.def.cost * UPGRADE_COST_MUL[tower.level] * mul);
 }
 
 const ENEMY_TYPES = {
@@ -178,6 +183,11 @@ const INJECT_RADIUS = 7;
    countdown on the locked target) so the player can move a Rover, build /
    pulse a Purifier, EMP the caster, or accept the sacrifice. */
 const INJECT_WINDUP = 2.4;
+/* phase 32: pre-cast charge warning — for this long BEFORE the wind-up starts,
+   a caster with a tower in range shows an amber CHARGING indicator + ring and
+   logs a warning, so total notice is 1.6 + 2.4 = 4.0 s. Cast timing, targets
+   and fairness are unchanged; it is information only. */
+const INJECT_CHARGE_WARN = 1.6;
 const AEGIS_REAR_DOT = -0.5;   /* attacker within the rear 120-degree cone */
 const AEGIS_REAR_MUL = 1.5;    /* rear hits bypass the shield, +50% damage */
 const INJECT_MIN = 4;
@@ -2446,6 +2456,74 @@ function updateTelegraphs() {
   }
 }
 
+/* ---- phase 32: pre-cast charge warning (amber, on the caster) ----
+   Shows for INJECT_CHARGE_WARN seconds before the wind-up locks a target:
+   pulsing amber ring under the caster + CHARGING label above it. Only when
+   a tower is actually in injection range, so it never cries wolf. */
+const chargeFx = [];
+for (let i = 0; i < MAX_TELEGRAPHS; i++) {
+  const ring = new THREE.Mesh(teleRingGeo, new THREE.MeshBasicMaterial({
+    color: 0xffb020, transparent: true, opacity: 0.85, side: THREE.DoubleSide, depthWrite: false
+  }));
+  ring.rotation.x = -Math.PI / 2; ring.position.y = 0.24;
+  ring.visible = false; ring.userData.noShadow = true; scene.add(ring);
+  const node = document.createElement('div');
+  node.className = 'tbubble chargewarn';
+  node.textContent = '\u26a0 CHARGING INJECTION';
+  node.style.display = 'none';
+  bubbleLayer.appendChild(node);
+  chargeFx.push({ ring, node, caster: null });
+}
+let lastChargeLogAt = -99;
+function isCharging(e) {
+  return e.alive && e.injectWind <= 0 && e.stunT <= 0 &&
+    e.injectTimer > 0 && e.injectTimer <= INJECT_CHARGE_WARN &&
+    findInjectionTargets(e.mesh.position.x, e.mesh.position.z, e.injectRadius, 1).length > 0;
+}
+function updateChargeWarnings() {
+  const w = window.innerWidth, h = window.innerHeight;
+  const charging = enemies.filter((e) => (e.kind === 'spammer' || e.def.boss) && isCharging(e));
+  for (const fx of chargeFx) {
+    if (fx.caster && charging.indexOf(fx.caster) < 0) {
+      /* restore the caster bubble unless the wind-up now owns it */
+      if (fx.caster.bubble && fx.caster.injectWind <= 0) {
+        fx.caster.bubble.scale.set(1.15, 1.15, 1);
+        fx.caster.bubbleMat.color.setHex(0xffffff);
+      }
+      fx.caster = null; fx.ring.visible = false; fx.node.style.display = 'none';
+    }
+  }
+  for (const e of charging) {
+    if (!e.injectWarned) {
+      e.injectWarned = true;
+      if (state.elapsed - lastChargeLogAt >= 4) {
+        lastChargeLogAt = state.elapsed;
+        addLog('\u26a0 ' + e.def.name + ' charging an injection \u2014 EMP (Q), patch, or move the target', 'bad');
+      }
+    }
+    let fx = chargeFx.find((x) => x.caster === e) || chargeFx.find((x) => !x.caster);
+    if (!fx) continue;
+    fx.caster = e;
+    const k = 1 - Math.max(0, Math.min(1, e.injectTimer / INJECT_CHARGE_WARN)); /* 0 -> 1 */
+    const pulse = 0.55 + 0.45 * Math.sin(state.elapsed * (8 + k * 14));
+    fx.ring.visible = true;
+    fx.ring.position.set(e.mesh.position.x, 0.24, e.mesh.position.z);
+    const rr = 0.7 + 1.5 * k; /* ring grows as the cast approaches */
+    fx.ring.scale.set(rr, rr, 1);
+    fx.ring.material.opacity = 0.4 + 0.55 * pulse;
+    if (e.bubble) { /* caster bubble swells amber while charging */
+      const bs = 1.15 * (1 + 0.18 * pulse * k);
+      e.bubble.scale.set(bs, bs, 1);
+      e.bubbleMat.color.setHex(0xffc25a);
+    }
+    bubbleProj.set(e.mesh.position.x, 3.0, e.mesh.position.z).project(camera);
+    if (bubbleProj.z > 1 || bubbleProj.z < -1) { fx.node.style.display = 'none'; continue; }
+    fx.node.style.display = 'block';
+    fx.node.style.transform = 'translate(' + ((bubbleProj.x * 0.5 + 0.5) * w).toFixed(1) + 'px, ' +
+      ((-bubbleProj.y * 0.5 + 0.5) * h).toFixed(1) + 'px) translate(-50%, -100%)';
+  }
+}
+
 /* ---- patch math (real multipliers used by firing code) ---- */
 
 function recomputeTower(tower) {
@@ -4081,6 +4159,7 @@ function spawnEnemy(kind, hpOverride) {
     shieldPhases: (def.boss && (bossAbility().key === 'shield' || bossAbility().key === 'all')) ? [0.66, 0.33] : null,
     injectTimer: def.boss ? (bossAbility().key === 'all' ? 4.2 : def.injectEvery) : INJECT_MIN + Math.random() * (INJECT_MAX - INJECT_MIN),
     injectWind: 0,
+    injectWarned: false,
     injectTargets: [],
     alive: true,
     dmgAccum: 0,
@@ -4105,7 +4184,7 @@ function spawnEnemy(kind, hpOverride) {
   if (kind === 'spammer' && !state.spammerWarned) {
     state.spammerWarned = true;
     showBanner('\u26a0 INJECTION RISK', 'SPAMMERS ONLINE — PATCH YOUR TOWERS', true);
-    addLog('\u26a0 SPAMMER online: red line + countdown marks its target 2.4s ahead', 'bad');
+    addLog('\u26a0 SPAMMER online: amber CHARGING warning, then red line + countdown marks its target', 'bad');
   }
 
   return enemy;
@@ -4298,6 +4377,7 @@ function updateSpammerInjection(e, dt) {
         resolveInjection(e.injectTargets[i], boss ? OVERLORD_MESSAGES : INJECT_MESSAGES);
       }
       e.injectTargets.length = 0;
+      e.injectWarned = false; /* next cast gets a fresh charge warning */
       e.injectTimer = boss ? (bossAbility().key === 'all' ? 4.2 : e.def.injectEvery) : INJECT_MIN + Math.random() * (INJECT_MAX - INJECT_MIN);
       if (e.bubble) {
         e.bubble.scale.set(1.15, 1.15, 1);
@@ -4923,8 +5003,23 @@ function syncUI() {
   }
 
   for (const card of shopCards) {
-    const def = TOWER_TYPES[card.dataset.type];
-    card.classList.toggle('poor', state.credits < towerCost(card.dataset.type));
+    const type = card.dataset.type;
+    const cost = towerCost(type);
+    card.classList.toggle('poor', state.credits < cost);
+    /* phase 32: card price must equal the charged price — the static HTML
+       label showed the base cost even after Greed Protocol raised it +20%.
+       Show the real price, with the markup called out when active. */
+    if (!card._costEl) card._costEl = card.querySelector('.shop-cost');
+    const mul = state.rules.towerCostMul;
+    const label = '\u25c6 ' + cost + (mul > 1 ? ' (+' + Math.round((mul - 1) * 100) + '%)' : '');
+    if (card._costLabel !== label) {
+      card._costLabel = label;
+      if (card._costEl) card._costEl.textContent = label;
+      card.title = mul > 1
+        ? TOWER_TYPES[type].name + ': base \u25c6 ' + TOWER_TYPES[type].cost +
+          ', Greed Protocol raises it to \u25c6 ' + cost
+        : '';
+    }
   }
 
   let compromised = 0;
@@ -5729,6 +5824,7 @@ function animate() {
   updateEnemyBars();
   updateTowerBubbles(raw);
   updateTelegraphs();
+  updateChargeWarnings();
   updateFlashes(raw);
   updateDamageNumbers(raw);
 

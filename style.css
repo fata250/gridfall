@@ -1365,3 +1365,7 @@ html, body {
 
 /* phase 31: injection telegraph countdown above the locked tower */
 .tbubble.telegraph { font-weight: 800; letter-spacing: 0.14em; white-space: nowrap; }
+/* phase 32: amber pre-cast charge warning above the caster */
+.tbubble.chargewarn { font-weight: 800; letter-spacing: 0.12em; white-space: nowrap;
+  color: #ffd98a; border-color: rgba(255, 176, 32, 0.8); }
+.tbubble.chargewarn::after { border-top-color: rgba(255, 176, 32, 0.8); }
