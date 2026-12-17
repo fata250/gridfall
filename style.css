@@ -1485,3 +1485,18 @@ html, body {
   .rule-card{width:100%}
 }
 @media (prefers-reduced-motion: reduce){#ruleChoice{animation:none}}
+
+/* phase 40 (Ramzi): X button top-right of the tower/agent panel */
+.panel-head-actions{display:flex;align-items:flex-start;gap:7px}
+.panel-close-btn{
+  flex:0 0 auto; width:26px; height:26px; margin:-3px -4px 0 0;
+  display:grid; place-items:center; padding:0;
+  font-family:var(--font); font-size:18px; line-height:1; font-weight:700;
+  color:#eafaff; background:rgba(255,74,99,.14);
+  border:1px solid rgba(255,74,99,.55); border-radius:4px;
+  cursor:pointer; transition:all .12s ease;
+}
+.panel-close-btn:hover,.panel-close-btn:focus-visible{
+  color:#fff; background:rgba(255,74,99,.38); border-color:var(--red);
+  box-shadow:0 0 12px rgba(255,74,99,.45); outline:none;
+}
