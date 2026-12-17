@@ -1427,9 +1427,13 @@ const Audio = (() => {
   let noiseBuffer = null;
   let ambient = null;
   let ambientOn = false;
-  let arpTimer = null;
-  let arpStep = 0;
+  let seqTimer = null;
+  let seqStep = 0;
+  let nextStepTime = 0;
+  let scheduledNotes = 0;
+  let currentChord = 'Am';
   let waveActive = false;
+  let bossActive = false;
   const lastPlay = {}; // throttle timestamps per key
 
   function resumeCtx() {
@@ -1525,9 +1529,120 @@ const Audio = (() => {
     tone(freq, dur, 'sine', gain, Math.max(24, freq * 0.38), delay);
   }
 
-  /* detuned pad (Am(add9) colour) + gated bass pulse; pad runs in-game,
-     bass lifts only while a wave is active. Routed through musicBus/master
-     so mute silences everything. */
+  /* Phase 44 (Ramzi: the calm ambient did not fit the game): neon-defense
+     synthwave sequencer, fully procedural. 116 BPM, Am-F-C-G progression,
+     driving eighth-note bass, minor-key arpeggio, detuned pad chords,
+     four-on-the-floor kick + offbeat hats in waves. Intensity: 0 idle
+     (pad + sparse bass/arp), 1 wave (full drive), 2 boss (16th arp/bass
+     accents, brighter pad filter). Normal loudness via master/compressor;
+     soft triangle/sine arp + lowpassed saws keep it non-piercing. */
+  const MUSIC_BPM = 116;
+  const STEP_DUR = 60 / MUSIC_BPM / 4; // 16th note
+  const CHORDS = [
+    { name: 'Am', root: 55.0,  pad: [220.0, 261.63, 329.63], arp: [440.0, 523.25, 659.25, 523.25] },
+    { name: 'F',  root: 43.65, pad: [174.61, 220.0, 261.63], arp: [349.23, 440.0, 523.25, 440.0] },
+    { name: 'C',  root: 65.41, pad: [261.63, 329.63, 392.0], arp: [392.0, 523.25, 659.25, 523.25] },
+    { name: 'G',  root: 49.0,  pad: [196.0, 246.94, 293.66], arp: [392.0, 493.88, 587.33, 493.88] },
+  ];
+  function musicIntensity() { return bossActive ? 2 : waveActive ? 1 : 0; }
+
+  function noteAt(freq, time, dur, type, gain, filterFreq, detune = 0) {
+    try {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, time);
+      osc.detune.value = detune;
+      g.gain.setValueAtTime(0.0001, time);
+      g.gain.exponentialRampToValueAtTime(gain, time + Math.min(0.04, dur * 0.35));
+      g.gain.exponentialRampToValueAtTime(0.0001, time + dur);
+      if (filterFreq) {
+        const f = ctx.createBiquadFilter();
+        f.type = 'lowpass'; f.frequency.value = filterFreq; f.Q.value = 0.4;
+        osc.connect(f).connect(g);
+      } else osc.connect(g);
+      g.connect(ambient.g);
+      osc.start(time);
+      osc.stop(time + dur + 0.05);
+      scheduledNotes++;
+    } catch (e) { /* ignore */ }
+  }
+
+  function drumAt(time, kind, gain) {
+    try {
+      if (kind === 'kick') {
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(130, time);
+        osc.frequency.exponentialRampToValueAtTime(42, time + 0.16);
+        g.gain.setValueAtTime(gain, time);
+        g.gain.exponentialRampToValueAtTime(0.0001, time + 0.2);
+        osc.connect(g).connect(ambient.g);
+        osc.start(time); osc.stop(time + 0.24);
+      } else if (noiseBuffer) {
+        const src = ctx.createBufferSource();
+        src.buffer = noiseBuffer; src.loop = true;
+        const f = ctx.createBiquadFilter();
+        f.type = kind === 'hat' ? 'highpass' : 'bandpass';
+        f.frequency.value = kind === 'hat' ? 6500 : 1700;
+        f.Q.value = 0.8;
+        const g = ctx.createGain();
+        const dur = kind === 'hat' ? 0.05 : 0.13;
+        g.gain.setValueAtTime(gain, time);
+        g.gain.exponentialRampToValueAtTime(0.0001, time + dur);
+        src.connect(f).connect(g).connect(ambient.g);
+        src.start(time, Math.random() * 0.4);
+        src.stop(time + dur + 0.03);
+      }
+      scheduledNotes++;
+    } catch (e) { /* ignore */ }
+  }
+
+  function scheduleStep(step, time) {
+    const chord = CHORDS[Math.floor(step / 16) % CHORDS.length];
+    currentChord = chord.name;
+    const pos = step % 16;
+    const inten = musicIntensity();
+    const barDur = STEP_DUR * 16;
+    // pad chord at bar start: detuned saw pair per note, soft lowpass
+    if (pos === 0) {
+      const cutoff = inten === 2 ? 1500 : inten === 1 ? 1150 : 800;
+      chord.pad.forEach((f) => {
+        noteAt(f, time, barDur + 0.15, 'sawtooth', 0.02, cutoff, -7);
+        noteAt(f, time, barDur + 0.15, 'sawtooth', 0.02, cutoff, 7);
+        noteAt(f / 2, time, barDur + 0.15, 'triangle', 0.028, 600);
+      });
+    }
+    // driving bass: eighth notes, octave lift on the turnaround
+    if (pos % 2 === 0) {
+      const oct = (pos === 6 || pos === 14) ? 2 : 1;
+      const bg = inten === 2 ? 0.17 : inten === 1 ? 0.15 : 0.1;
+      noteAt(chord.root * oct, time, 0.24, 'sawtooth', bg, 520);
+      noteAt(chord.root * oct, time, 0.24, 'sine', bg * 0.75, 0);
+    } else if (inten === 2) {
+      noteAt(chord.root, time, 0.12, 'sawtooth', 0.055, 460); // boss 16th ghost bass
+    }
+    // drums
+    if (inten >= 1) {
+      if (pos % 4 === 0) drumAt(time, 'kick', 0.2);
+      if (pos % 4 === 2) drumAt(time, 'hat', 0.026);
+      if (pos === 4 || pos === 12) drumAt(time, 'clap', 0.034);
+      if (inten === 2 && pos % 2 === 1) drumAt(time, 'hat', 0.012);
+    } else if (pos === 0 || pos === 8) {
+      drumAt(time, 'kick', 0.09);
+    }
+    // minor arpeggio: sparse idle, eighths in wave, 16ths on boss
+    const arpOn = inten === 2 || (inten === 1 && pos % 2 === 0) || (inten === 0 && pos % 4 === 0);
+    if (arpOn) {
+      const idx = [0, 1, 2, 3, 2, 1, 2, 3][Math.floor(pos / (inten === 2 ? 1 : inten === 1 ? 2 : 4)) % 8];
+      const f = chord.arp[idx % chord.arp.length];
+      const ag = inten === 2 ? 0.05 : inten === 1 ? 0.046 : 0.036;
+      noteAt(f, time, inten === 2 ? 0.16 : 0.3, 'triangle', ag, 2600);
+      noteAt(f / 2, time, inten === 2 ? 0.16 : 0.3, 'square', ag * 0.32, 1200);
+    }
+  }
+
   function startAmbient() {
     if (muted) return;
     if (!ctx) init();
@@ -1537,80 +1652,46 @@ const Audio = (() => {
       if (!ambient) {
         const g = ctx.createGain();
         g.gain.value = 0.0001;
-        const lp = ctx.createBiquadFilter();
-        lp.type = 'lowpass'; lp.frequency.value = 750; lp.Q.value = 0.3;
-        // A2 E3 B3 E4 — open, slightly tense
-        [[110, 'sine', 0.42], [164.8, 'sine', 0.26], [220, 'sine', 0.18], [329.6, 'sine', 0.1]]
-          .forEach(([f, type, lvl]) => {
-            const o = ctx.createOscillator(); o.type = type; o.frequency.value = f;
-            o.detune.value = (Math.random() - 0.5) * 4;
-            const og = ctx.createGain(); og.gain.value = lvl;
-            o.connect(og).connect(lp); o.start();
-          });
-        const lfo = ctx.createOscillator(); lfo.type = 'sine'; lfo.frequency.value = 0.035;
-        const lfoG = ctx.createGain(); lfoG.gain.value = 65;
-        lfo.connect(lfoG).connect(lp.frequency); lfo.start();
-        lp.connect(g).connect(musicBus);
-
-        /* bass pulse: 55Hz sine chopped by a 2Hz gate, gain set by wave state */
-        const bass = ctx.createOscillator(); bass.type = 'sine'; bass.frequency.value = 55;
-        const bassTone = ctx.createOscillator(); bassTone.type = 'triangle'; bassTone.frequency.value = 110;
-        const bassToneG = ctx.createGain(); bassToneG.gain.value = 0.1;
-        const gate = ctx.createGain(); gate.gain.value = 0.68;
-        const gateLfo = ctx.createOscillator(); gateLfo.type = 'sine'; gateLfo.frequency.value = 0.45;
-        const gateDepth = ctx.createGain(); gateDepth.gain.value = 0.24;
-        gateLfo.connect(gateDepth).connect(gate.gain);
-        const bassGain = ctx.createGain(); bassGain.gain.value = 0.0001;
-        bass.connect(gate); bassTone.connect(bassToneG).connect(gate);
-        gate.connect(bassGain).connect(musicBus);
-        bass.start(); bassTone.start(); gateLfo.start();
-
-        ambient = { g, bassGain, padOscillators: 4, bassOscillators: 2 };
+        g.connect(musicBus);
+        const bassGain = ctx.createGain(); bassGain.gain.value = 1;
+        ambient = { g, bassGain, padOscillators: 9, bassOscillators: 2 };
       }
       const t = ctx.currentTime;
       ambient.g.gain.cancelScheduledValues(t);
       ambient.g.gain.setValueAtTime(Math.max(0.0001, ambient.g.gain.value), t);
-      ambient.g.gain.exponentialRampToValueAtTime(0.22, t + 1.6);
+      ambient.g.gain.exponentialRampToValueAtTime(1.0, t + 0.8);
       ambientOn = true;
-      if (!arpTimer) {
-        const arpNotes = [220, 261.63, 0, 329.63, 246.94, 0, 392, 329.63];
-        arpTimer = setInterval(() => {
-          if (!ambientOn || muted || !ctx || ctx.state !== 'running') return;
-          const note = arpNotes[arpStep % arpNotes.length]; if (note) tone(note, 3.2, 'sine', 0.06, 0, 0, musicBus);
-          arpStep++;
-        }, 3400);
+      if (!seqTimer) {
+        seqStep = 0;
+        nextStepTime = ctx.currentTime + 0.06;
+        seqTimer = setInterval(() => {
+          if (!ambientOn || !ctx) return;
+          // if tab slept, don't burst-schedule the backlog
+          if (nextStepTime < ctx.currentTime - 0.6) nextStepTime = ctx.currentTime + 0.05;
+          while (nextStepTime < ctx.currentTime + 0.4) {
+            scheduleStep(seqStep, nextStepTime);
+            seqStep++;
+            nextStepTime += STEP_DUR;
+          }
+        }, 25);
       }
-      applyBassLevel();
     } catch (e) { /* ignore */ }
   }
 
-  function applyBassLevel() {
-    if (!ctx || !ambient) return;
-    try {
-      const t = ctx.currentTime;
-      ambient.bassGain.gain.cancelScheduledValues(t);
-      ambient.bassGain.gain.setValueAtTime(Math.max(0.0001, ambient.bassGain.gain.value), t);
-      ambient.bassGain.gain.exponentialRampToValueAtTime(waveActive ? 0.16 : 0.09, t + (waveActive ? 0.8 : 0.5));
-    } catch (e) { /* ignore */ }
-  }
-
-  function setWaveActive(on) {
-    waveActive = !!on;
-    applyBassLevel();
-  }
+  function setWaveActive(on) { waveActive = !!on; }
+  function setBossActive(on) { bossActive = !!on; }
 
   function stopAmbient() {
     waveActive = false;
+    bossActive = false;
     ambientOn = false;
-    if (arpTimer) { clearInterval(arpTimer); arpTimer = null; }
+    if (seqTimer) { clearInterval(seqTimer); seqTimer = null; }
     if (!ctx || !ambient) return;
     try {
       const t = ctx.currentTime;
-      [ambient.g, ambient.bassGain].forEach((n) => {
-        n.gain.cancelScheduledValues(t);
-        n.gain.setValueAtTime(Math.max(0.0001, n.gain.value), t);
-        n.gain.exponentialRampToValueAtTime(0.0001, t + 0.4);
-      });
+      ambient.g.gain.cancelScheduledValues(t);
+      ambient.g.gain.setValueAtTime(Math.max(0.0001, ambient.g.gain.value), t);
+      ambient.g.gain.exponentialRampToValueAtTime(0.0001, t + 0.4);
     } catch (e) { /* ignore */ }
   }
 
@@ -1645,6 +1726,7 @@ const Audio = (() => {
     startAmbient,
     stopAmbient,
     setWaveActive,
+    setBossActive,
     get muted() { return muted; },
     debugState() {
       return {
@@ -1658,7 +1740,15 @@ const Audio = (() => {
         bassGain: ambient ? ambient.bassGain.gain.value : null,
         padOscillators: ambient ? ambient.padOscillators : 0,
         bassOscillators: ambient ? ambient.bassOscillators : 0,
-        arpRunning: !!arpTimer,
+        arpRunning: !!seqTimer,
+        musicStyle: 'synthwave',
+        musicBpm: MUSIC_BPM,
+        musicIntensity: musicIntensity(),
+        musicChord: currentChord,
+        seqStep,
+        scheduledNotes,
+        waveActive,
+        bossActive,
       };
     },
     toggleMute() {
@@ -4284,6 +4374,7 @@ function killEnemy(e, reward) {
 
 function hideBossBar() {
   bossEnemy = null;
+  Audio.setBossActive(false);
   el.bossBar.classList.add('hidden');
 }
 
@@ -4547,6 +4638,7 @@ function spawnBoss(kind, hpOverride) {
   }
   spawnPulse(e.mesh.position, 6, 0xff2d7a);
   spawnParticles(e.mesh.position, 16, fxMats.red, 1.8, 0.7);
+  Audio.setBossActive(true);
   Audio.bossSpawn();
   return e;
 }
