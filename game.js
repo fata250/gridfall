@@ -1855,6 +1855,10 @@ const el = {
   endText: document.getElementById('endText'),
   endStats: document.getElementById('endStats'),
   playBtn: document.getElementById('playBtn'),
+  twistBtn: document.getElementById('twistBtn'),
+  twistModal: document.getElementById('twistModal'),
+  twistClose: document.getElementById('twistClose'),
+  twistOk: document.getElementById('twistOk'),
   restartBtn: document.getElementById('restartBtn'),
   nextLevelBtn: document.getElementById('nextLevelBtn'),
   menuBtn: document.getElementById('menuBtn'),
@@ -5640,6 +5644,23 @@ function fillEndStats() {
     ['CORE INTEGRITY', Math.ceil(state.coreHp) + '%']
   ].map(([k, v]) => `<div>${k}<b>${v}</b></div>`).join('');
 }
+
+/* phase 34: TWIST popup on the start screen */
+function setTwist(open) {
+  if (!el.twistModal) return;
+  el.twistModal.classList.toggle('hidden', !open);
+  if (open && el.twistOk) el.twistOk.focus();
+  else if (!open && el.twistBtn) el.twistBtn.focus();
+}
+if (el.twistBtn) el.twistBtn.addEventListener('click', () => setTwist(true));
+if (el.twistClose) el.twistClose.addEventListener('click', () => setTwist(false));
+if (el.twistOk) el.twistOk.addEventListener('click', () => setTwist(false));
+if (el.twistModal) el.twistModal.addEventListener('click', (e) => { if (e.target === el.twistModal) setTwist(false); });
+window.addEventListener('keydown', (e) => {
+  if ((e.key === 'Escape' || e.key === 'Esc') && el.twistModal && !el.twistModal.classList.contains('hidden')) {
+    e.stopPropagation(); setTwist(false);
+  }
+}, true);
 
 el.playBtn.addEventListener('click', () => {
   Audio.init();
