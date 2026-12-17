@@ -1870,6 +1870,7 @@ const el = {
   shop: document.getElementById('shop'),
   logFeed: document.getElementById('logFeed'),
   towerPanel: document.getElementById('towerPanel'),
+  panelCloseBtn: document.getElementById('panelCloseBtn'),
   panelName: document.getElementById('panelName'),
   panelBadge: document.getElementById('panelBadge'),
   panelStats: document.getElementById('panelStats'),
@@ -5462,6 +5463,13 @@ patchButtons.forEach((btn) => {
 el.upgradeBtn.addEventListener('click', () => {
   Audio.init();
   buyUpgrade();
+});
+
+/* phase 40 (Ramzi): clear X button closes the tower panel / deselects.
+   Escape already does the same; this makes it discoverable with the mouse. */
+el.panelCloseBtn.addEventListener('click', () => {
+  selectTower(null);
+  Audio.ui();
 });
 
 /* sell — 60% of everything invested in the tower (base + upgrades) */
