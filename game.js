@@ -217,7 +217,7 @@ const COMPROMISE_LABEL = {
 /* Phase 7: 4-level campaign. Each level has 3 waves; wave 3 is always the
    OVERLORD boss wave with escorts. Boss HP is an explicit per-boss override
    (state.hp) so it never takes wave/level HP scaling. Trash enemies scale with
-   level.hpMul (L1 x1.0, L2 x1.12, L3 x1.5, L4 x1.65) AND the per-wave ramp
+   level.hpMul (L1 x1.0, L2 x1.12, L3 x1.5, L4 x1.58) AND the per-wave ramp
    within the level (wave 1 x1.0, wave 2 x1.2, wave 3 x1.4).
    L1 wave 2 gets the first Spammer so the injection twist shows up early.
    Starting credits per level: 320 / 460 / 440 / 640 (L2 lightened phase 21) (towers reset each level). */
@@ -266,14 +266,14 @@ const LEVELS = {
   },
   4: {
     id: 4, name: 'CROSSFIRE', mapId: 4, startCredits: 640,
-    hpMul: 1.65, bossHp: 1200,
+    hpMul: 1.58, bossHp: 1200, /* phase 33: lightened 1.65->1.58 — trash breached, boss did not leak */
     tagline: 'Zigzag cross · build two clusters',
     waves: [
       { interval: 0.78, groups: [['runner', 9], ['sprinter', 8], ['spammer', 1], ['aegis', 1], ['splitter', 3]] },
       { interval: 0.66, groups: [['runner', 10], ['sprinter', 10], ['tank', 2], ['spammer', 2], ['aegis', 3], ['splitter', 3]] },
       {
         interval: 0.54,
-        groups: [['runner', 8], ['sprinter', 8], ['spammer', 2], ['tank', 2], ['aegis', 2], ['splitter', 3]],
+        groups: [['runner', 8], ['sprinter', 8], ['spammer', 2], ['tank', 2], ['aegis', 2], ['splitter', 2]], /* phase 33: one fewer boss-wave Splitter escort */
         boss: { kind: 'overlord', at: 3.0, hp: 1200 }
       }
     ]
@@ -1957,9 +1957,12 @@ function computeAdaptation() {
 function adaptedLabel() {
   if (!state.adaptedType) return '';
   const name = TOWER_TYPES[state.adaptedType].name;
-  if (state.adaptedType === 'frost') return '-30% ' + name + ' SLOW';
-  if (state.adaptedType === 'purifier') return '-30% ' + name + ' AURA';
-  return '-30% ' + name + ' DMG';
+  /* phase 33: derive the displayed % from ADAPT_RESIST itself so the text
+     can never drift from the multiplier actually applied. */
+  const pct = '-' + Math.round(ADAPT_RESIST * 100) + '% ';
+  if (state.adaptedType === 'frost') return pct + name + ' SLOW';
+  if (state.adaptedType === 'purifier') return pct + name + ' AURA';
+  return pct + name + ' DMG';
 }
 
 /* phase 30: rule cards — pick 1 of 3 after each cleared wave (not final).
@@ -4472,6 +4475,7 @@ function startWave() {
   }
   Audio.waveStart();
   Audio.setWaveActive(true);
+  if (state.selectedTower) updatePanel(); /* phase 33: reflect adaptation */
   syncUI();
 }
 
@@ -4678,18 +4682,24 @@ function updatePanel() {
   el.panelBadge.textContent = d.support ? 'SUPPORT' : t.rules.targeting.toUpperCase();
   el.panelBadge.classList.toggle('corrupt', !!corrupted);
 
+  /* phase 33: panel shows EFFECTIVE stats — if the swarm adapted to this
+     tower type, damage/slow/aura/immunity already include the resist, so
+     displayed = actual (previously the panel showed unadapted values). */
+  const adapted = state.adaptedType === t.type;
+  const adaptMul = adapted ? (1 - ADAPT_RESIST) : 1;
+  const adaptTag = adapted ? ' \u26a0' + adaptedLabel().split(' ')[0] : '';
   const rows = [];
   rows.push(`<div>RANGE <b>${t.range.toFixed(1)}</b></div>`);
   if (d.support) {
     rows.push(`<div>DAMAGE <b>\u2014</b></div>`);
     rows.push(`<div>PULSE <b>${t.fireInterval.toFixed(1)}s</b></div>`);
-    rows.push(`<div>IMMUNITY <b>${t.immuneDuration}s</b></div>`);
-    rows.push(`<div>AURA <b>+${Math.round(PURIFIER_AURA_RESIST * 100)}% RESIST</b></div>`);
+    rows.push(`<div>IMMUNITY <b>${(t.immuneDuration * adaptMul).toFixed(adapted ? 1 : 0)}s${adaptTag}</b></div>`);
+    rows.push(`<div>AURA <b>+${Math.round(PURIFIER_AURA_RESIST * adaptMul * 100)}% RESIST${adaptTag}</b></div>`);
   } else {
-    rows.push(`<div>DAMAGE <b>${d.damage ? t.damage.toFixed(d.splash ? 1 : 0) : '\u2014'}</b></div>`);
+    rows.push(`<div>DAMAGE <b>${d.damage ? (t.damage * adaptMul).toFixed(d.splash || adapted ? 1 : 0) + adaptTag : '\u2014'}</b></div>`);
     rows.push(`<div>FIRE RATE <b>${(1 / t.fireInterval).toFixed(2)}/s</b></div>`);
-    if (d.splash) rows.push(`<div>SPLASH <b>${d.splash.toFixed(1)}</b></div>`);
-    else if (d.slow) rows.push(`<div>SLOW <b>${Math.round(t.slow * 100)}% \u00b7 ${t.slowDur.toFixed(1)}s</b></div>`);
+    if (d.splash) rows.push(`<div>SPLASH <b>${d.splash.toFixed(1)} \u00b7 edge 60%</b></div>`);
+    else if (d.slow) rows.push(`<div>SLOW <b>${Math.round(t.slow * adaptMul * 100)}%${adaptTag} \u00b7 ${t.slowDur.toFixed(1)}s</b></div>`);
     else rows.push(`<div>TARGETS <b>1</b></div>`);
   }
   if (d.mobile) rows.push(`<div>MOBILITY <b>${t.movePath && t.movePath.length ? 'MOVING' : 'CLICK FREE CELL'}</b></div>`);
