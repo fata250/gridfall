@@ -1443,17 +1443,17 @@ const Audio = (() => {
       if (!AC) return;
       ctx = new AC();
       const comp = ctx.createDynamicsCompressor();
-      comp.threshold.value = -18;
-      comp.knee.value = 24;
-      comp.ratio.value = 12;
+      comp.threshold.value = -14;
+      comp.knee.value = 18;
+      comp.ratio.value = 10;
       comp.attack.value = 0.003;
       comp.release.value = 0.18;
       comp.connect(ctx.destination);
       master = ctx.createGain();
-      master.gain.value = muted ? 0 : 0.55;
+      master.gain.value = muted ? 0 : 0.95;
       master.connect(comp);
-      sfxBus = ctx.createGain(); sfxBus.gain.value = 0.72; sfxBus.connect(master);
-      musicBus = ctx.createGain(); musicBus.gain.value = 0.9; musicBus.connect(master);
+      sfxBus = ctx.createGain(); sfxBus.gain.value = 1.0; sfxBus.connect(master);
+      musicBus = ctx.createGain(); musicBus.gain.value = 1.0; musicBus.connect(master);
       resumeCtx();
 
       const len = Math.floor(ctx.sampleRate * 1.2);
@@ -1570,13 +1570,13 @@ const Audio = (() => {
       const t = ctx.currentTime;
       ambient.g.gain.cancelScheduledValues(t);
       ambient.g.gain.setValueAtTime(Math.max(0.0001, ambient.g.gain.value), t);
-      ambient.g.gain.exponentialRampToValueAtTime(0.12, t + 1.6);
+      ambient.g.gain.exponentialRampToValueAtTime(0.22, t + 1.6);
       ambientOn = true;
       if (!arpTimer) {
         const arpNotes = [220, 261.63, 0, 329.63, 246.94, 0, 392, 329.63];
         arpTimer = setInterval(() => {
           if (!ambientOn || muted || !ctx || ctx.state !== 'running') return;
-          const note = arpNotes[arpStep % arpNotes.length]; if (note) tone(note, 3.2, 'sine', 0.028, 0, 0, musicBus);
+          const note = arpNotes[arpStep % arpNotes.length]; if (note) tone(note, 3.2, 'sine', 0.06, 0, 0, musicBus);
           arpStep++;
         }, 3400);
       }
@@ -1590,7 +1590,7 @@ const Audio = (() => {
       const t = ctx.currentTime;
       ambient.bassGain.gain.cancelScheduledValues(t);
       ambient.bassGain.gain.setValueAtTime(Math.max(0.0001, ambient.bassGain.gain.value), t);
-      ambient.bassGain.gain.exponentialRampToValueAtTime(waveActive ? 0.075 : 0.035, t + (waveActive ? 0.8 : 0.5));
+      ambient.bassGain.gain.exponentialRampToValueAtTime(waveActive ? 0.16 : 0.09, t + (waveActive ? 0.8 : 0.5));
     } catch (e) { /* ignore */ }
   }
 
@@ -1651,6 +1651,7 @@ const Audio = (() => {
         ctxState: ctx ? ctx.state : null,
         muted,
         masterGain: master ? master.gain.value : null,
+        sfxGain: sfxBus ? sfxBus.gain.value : null,
         musicGain: musicBus ? musicBus.gain.value : null,
         ambientOn,
         padGain: ambient ? ambient.g.gain.value : null,
@@ -1667,7 +1668,7 @@ const Audio = (() => {
           const t = ctx.currentTime;
           master.gain.cancelScheduledValues(t);
           master.gain.setValueAtTime(master.gain.value, t);
-          master.gain.linearRampToValueAtTime(muted ? 0 : 0.55, t + 0.06);
+          master.gain.linearRampToValueAtTime(muted ? 0 : 0.95, t + 0.06);
         }
       } catch (e) { /* ignore */ }
       if (!muted) { init(); resumeCtx(); startAmbient(); }
