@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>GRIDFALL — Data Core Defense</title>
-  <link rel="stylesheet" href="./style.css?v=37" />
+  <link rel="stylesheet" href="./style.css?v=38" />
 <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🗼</text></svg>"></head>
 <body>
   <div id="viewport"></div>
@@ -66,13 +66,15 @@
 
     <div id="activeRules" class="hidden" aria-label="Active rules"></div>
 
-    <div id="ruleChoice" class="hidden" role="dialog" aria-label="Choose a rule">
+    <div id="ruleChoice" class="hidden" role="group" aria-label="Rule offer">
       <div class="rule-choice-inner">
-        <div class="rule-choice-eyebrow">WAVE CLEARED</div>
-        <div class="rule-choice-title">CHOOSE A RULE</div>
-        <div class="rule-choice-sub">Pick 1 of 3 &mdash; every rule has a gain and a loss. Rules stack for this level.</div>
+        <div class="rule-choice-head">
+          <span class="rule-choice-eyebrow">&#9878; RULE OFFER</span>
+          <span class="rule-choice-live">GAME KEEPS RUNNING</span>
+        </div>
+        <div class="rule-choice-sub">Pick 1 of 3 anytime &mdash; gain + loss, stacks. Keep building or start the next wave; stays until picked or replaced.</div>
         <div id="ruleCards"></div>
-        <div class="rule-choice-foot">CLICK A CARD OR PRESS 1 / 2 / 3</div>
+        <div class="rule-choice-foot">CLICK A CARD OR PRESS 6 / 7 / 8</div>
       </div>
     </div>
 
@@ -254,7 +256,7 @@
             <li><b>Spend credits:</b> click a tower to set its targeting rule (first / fastest / strongest / closest), <b>upgrade</b> it, <b>patch</b> it against injections, or <b>sell</b> it (60% refund).</li>
             <li><b>Abilities &mdash; don't just watch:</b> <b>Q</b> EMP stuns a spot, <b>W</b> overclocks all towers, <b>E</b> repairs the core.</li>
             <li><b>Rover (5):</b> click it, then a free cell &mdash; it drives around the track and fires while moving. Great for hitting AEGIS from behind.</li>
-            <li><b>Between waves:</b> pick 1 of 3 rule cards &mdash; each has a gain and a loss, and they stack for the level.</li>
+            <li><b>Rule offers:</b> after a cleared wave, a small panel offers 1 of 3 rule cards (gain + loss, stacking for the level). It never stops the game &mdash; keep building or start the next wave, and pick anytime by clicking or pressing <b>6 / 7 / 8</b>.</li>
             <li><b>Win:</b> wave 3 brings the OVERLORD boss. Kill it to clear the level; beat level 4 to finish the campaign. <b>Space</b> pauses, <b>1&times;/2&times;</b> speeds up.</li>
           </ol>
           <h3>THE TWIST</h3>
@@ -285,7 +287,7 @@
     </section>
   </div>
 
-  <script type="module" src="./game.js?v=37"></script>
+  <script type="module" src="./game.js?v=38"></script>
   <script>
   /* phase 35: TWIST popup wired inline so it works even if game.js is cached/stale or fails */
   (function(){
