@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>GRIDFALL — Data Core Defense</title>
-  <link rel="stylesheet" href="./style.css?v=35" />
+  <link rel="stylesheet" href="./style.css?v=36" />
 <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🗼</text></svg>"></head>
 <body>
   <div id="viewport"></div>
@@ -207,7 +207,7 @@
           <div><span class="key">Q</span> EMP stun &middot; <span class="key">W</span> overclock towers &middot; <span class="key">E</span> repair core &mdash; don't just watch!</div>
           <div><span class="key key-wide">SPACE</span> pause &middot; <span class="key">1&times;/2&times;</span> speed &middot; <span class="key">M</span> mute</div>
         </div>
-        <button id="twistBtn" class="twist-btn" type="button" aria-haspopup="dialog">&#9888; HOW IT WORKS &mdash; THE TWIST</button>
+        <button id="twistBtn" class="twist-btn" type="button" aria-haspopup="dialog">&#9654; HOW TO PLAY &mdash; THE TWIST</button>
         <div class="level-select" id="levelSelect">
           <div class="level-select-label">SELECT LEVEL <span id="unlockText">&middot; 1/4 UNLOCKED</span></div>
           <div class="level-buttons">
@@ -246,14 +246,24 @@
       <div id="twistModal" class="twist-modal hidden" role="dialog" aria-modal="true" aria-labelledby="twistTitle">
         <div class="twist-card">
           <button id="twistClose" class="twist-close" type="button" aria-label="Close">&#10005;</button>
-          <h2 id="twistTitle">THE TWIST</h2>
+          <h2 id="twistTitle">HOW TO PLAY</h2>
+          <ol>
+            <li><b>Goal:</b> enemies follow the track to your CORE (100 HP). Stop them all &mdash; if the core hits 0, you lose. Clear 3 waves to win the level and unlock the next (4 levels total).</li>
+            <li><b>Build:</b> press <b>1&ndash;5</b> to pick a tower &mdash; Sentry (fast shots), Cannon (splash), Frost (slows), Purifier (protects towers), Rover (mobile) &mdash; then click a free cell <b>next to the track</b> to build it.</li>
+            <li><b>Start the wave:</b> press <b>START WAVE</b> or <b>Enter</b>. Towers shoot on their own; kills earn credits.</li>
+            <li><b>Spend credits:</b> click a tower to set its targeting rule (first / fastest / strongest / closest), <b>upgrade</b> it, <b>patch</b> it against injections, or <b>sell</b> it (60% refund).</li>
+            <li><b>Abilities &mdash; don't just watch:</b> <b>Q</b> EMP stuns a spot, <b>W</b> overclocks all towers, <b>E</b> repairs the core.</li>
+            <li><b>Rover (5):</b> click it, then a free cell &mdash; it drives around the track and fires while moving. Great for hitting AEGIS from behind.</li>
+            <li><b>Between waves:</b> pick 1 of 3 rule cards &mdash; each has a gain and a loss, and they stack for the level.</li>
+            <li><b>Win:</b> wave 3 brings the OVERLORD boss. Kill it to clear the level; beat level 4 to finish the campaign. <b>Space</b> pauses, <b>1&times;/2&times;</b> speeds up.</li>
+          </ol>
+          <h3>THE TWIST</h3>
           <ul>
-            <li><b>Spammers inject fake orders</b> that turn your towers off. Patch towers to resist, or build a Purifier (4) to cleanse them.</li>
-            <li><b>Warning:</b> a charging alert + red line and countdown mark the target about 4s before injection &mdash; protect it or sacrifice it.</li>
-            <li><b>OVERLORD</b> arrives on wave 3 of every level (600 &rarr; 1200 HP); each boss fights differently.</li>
-            <li><b>AEGIS:</b> shield faces forward &mdash; hit its orange rear core (Rover!). <b>SPLITTER</b> bursts into Runners.</li>
+            <li><b>Spammers inject fake orders</b> that silence your towers or rewrite their rules. Patch towers to resist, or build a Purifier (4) to cleanse them.</li>
+            <li><b>Warning:</b> a charging alert + red line and countdown mark the target about 4s before injection &mdash; EMP it, patch it, or sacrifice it.</li>
+            <li><b>OVERLORD</b> (600 &rarr; 1200 HP) injects two towers at once; each level's boss fights differently.</li>
+            <li><b>AEGIS:</b> shield faces forward &mdash; hit its orange rear core (Rover!) for bonus damage. <b>SPLITTER</b> bursts into Runners.</li>
             <li><b>The swarm learns:</b> overuse one tower type and next wave resists it (-30%) &mdash; diversify!</li>
-            <li><b>Between waves,</b> pick 1 of 3 rules &mdash; each has a gain and a loss, and they stack.</li>
           </ul>
           <button id="twistOk" class="btn btn-big" type="button">GOT IT</button>
         </div>
@@ -275,7 +285,7 @@
     </section>
   </div>
 
-  <script type="module" src="./game.js?v=35"></script>
+  <script type="module" src="./game.js?v=36"></script>
   <script>
   /* phase 35: TWIST popup wired inline so it works even if game.js is cached/stale or fails */
   (function(){
