@@ -1426,12 +1426,19 @@ const Audio = (() => {
   let muted = false;
   let noiseBuffer = null;
   let ambient = null;
+  let ambientOn = false;
+  let arpTimer = null;
+  let arpStep = 0;
   let waveActive = false;
   const lastPlay = {}; // throttle timestamps per key
 
+  function resumeCtx() {
+    try { if (ctx && ctx.state === 'suspended') { const r = ctx.resume(); if (r && r.catch) r.catch(() => {}); } } catch (e) { /* ignore */ }
+  }
+
   function init() {
     try {
-      if (ctx) { if (ctx.state === 'suspended') ctx.resume(); return; }
+      if (ctx) { resumeCtx(); return; }
       const AC = window.AudioContext || window.webkitAudioContext;
       if (!AC) return;
       ctx = new AC();
@@ -1446,7 +1453,8 @@ const Audio = (() => {
       master.gain.value = muted ? 0 : 0.55;
       master.connect(comp);
       sfxBus = ctx.createGain(); sfxBus.gain.value = 0.9; sfxBus.connect(master);
-      musicBus = ctx.createGain(); musicBus.gain.value = 0.8; musicBus.connect(master);
+      musicBus = ctx.createGain(); musicBus.gain.value = 1.0; musicBus.connect(master);
+      resumeCtx();
 
       const len = Math.floor(ctx.sampleRate * 1.2);
       noiseBuffer = ctx.createBuffer(1, len, ctx.sampleRate);
@@ -1521,15 +1529,18 @@ const Audio = (() => {
      bass lifts only while a wave is active. Routed through musicBus/master
      so mute silences everything. */
   function startAmbient() {
-    if (!ctx || muted) return;
+    if (muted) return;
+    if (!ctx) init();
+    if (!ctx) return;
+    resumeCtx();
     try {
       if (!ambient) {
         const g = ctx.createGain();
         g.gain.value = 0.0001;
         const lp = ctx.createBiquadFilter();
-        lp.type = 'lowpass'; lp.frequency.value = 620; lp.Q.value = 0.4;
+        lp.type = 'lowpass'; lp.frequency.value = 950; lp.Q.value = 0.4;
         // A2 E3 B3 E4 — open, slightly tense
-        [[110, 'sine', 0.5], [164.8, 'triangle', 0.3], [246.9, 'sine', 0.18], [329.6, 'sine', 0.1]]
+        [[110, 'sine', 0.5], [164.8, 'triangle', 0.32], [246.9, 'sine', 0.22], [329.6, 'sine', 0.16], [440, 'triangle', 0.08], [659.3, 'sine', 0.045]]
           .forEach(([f, type, lvl]) => {
             const o = ctx.createOscillator(); o.type = type; o.frequency.value = f;
             o.detune.value = (Math.random() - 0.5) * 7;
@@ -1554,12 +1565,21 @@ const Audio = (() => {
         gate.connect(bassGain).connect(musicBus);
         bass.start(); bassTone.start(); gateLfo.start();
 
-        ambient = { g, bassGain };
+        ambient = { g, bassGain, padOscillators: 6, bassOscillators: 2 };
       }
       const t = ctx.currentTime;
       ambient.g.gain.cancelScheduledValues(t);
       ambient.g.gain.setValueAtTime(Math.max(0.0001, ambient.g.gain.value), t);
-      ambient.g.gain.exponentialRampToValueAtTime(0.045, t + 1.6);
+      ambient.g.gain.exponentialRampToValueAtTime(0.13, t + 1.2);
+      ambientOn = true;
+      if (!arpTimer) {
+        const arpNotes = [440, 523.25, 659.25, 587.33, 523.25, 493.88];
+        arpTimer = setInterval(() => {
+          if (!ambientOn || muted || !ctx || ctx.state !== 'running') return;
+          tone(arpNotes[arpStep % arpNotes.length], 1.4, 'sine', 0.022, 0, 0, musicBus);
+          arpStep++;
+        }, 2400);
+      }
       applyBassLevel();
     } catch (e) { /* ignore */ }
   }
@@ -1570,7 +1590,7 @@ const Audio = (() => {
       const t = ctx.currentTime;
       ambient.bassGain.gain.cancelScheduledValues(t);
       ambient.bassGain.gain.setValueAtTime(Math.max(0.0001, ambient.bassGain.gain.value), t);
-      ambient.bassGain.gain.exponentialRampToValueAtTime(waveActive ? 0.05 : 0.0001, t + (waveActive ? 0.8 : 0.5));
+      ambient.bassGain.gain.exponentialRampToValueAtTime(waveActive ? 0.085 : 0.028, t + (waveActive ? 0.8 : 0.5));
     } catch (e) { /* ignore */ }
   }
 
@@ -1581,6 +1601,8 @@ const Audio = (() => {
 
   function stopAmbient() {
     waveActive = false;
+    ambientOn = false;
+    if (arpTimer) { clearInterval(arpTimer); arpTimer = null; }
     if (!ctx || !ambient) return;
     try {
       const t = ctx.currentTime;
@@ -1624,6 +1646,20 @@ const Audio = (() => {
     stopAmbient,
     setWaveActive,
     get muted() { return muted; },
+    debugState() {
+      return {
+        ctxState: ctx ? ctx.state : null,
+        muted,
+        masterGain: master ? master.gain.value : null,
+        musicGain: musicBus ? musicBus.gain.value : null,
+        ambientOn,
+        padGain: ambient ? ambient.g.gain.value : null,
+        bassGain: ambient ? ambient.bassGain.gain.value : null,
+        padOscillators: ambient ? ambient.padOscillators : 0,
+        bassOscillators: ambient ? ambient.bassOscillators : 0,
+        arpRunning: !!arpTimer,
+      };
+    },
     toggleMute() {
       muted = !muted;
       try {
@@ -1634,7 +1670,7 @@ const Audio = (() => {
           master.gain.linearRampToValueAtTime(muted ? 0 : 0.55, t + 0.06);
         }
       } catch (e) { /* ignore */ }
-      if (!muted) startAmbient();
+      if (!muted) { init(); resumeCtx(); startAmbient(); }
       return muted;
     },
 
