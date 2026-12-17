@@ -1872,6 +1872,7 @@ const el = {
   logFeed: document.getElementById('logFeed'),
   towerPanel: document.getElementById('towerPanel'),
   panelCloseBtn: document.getElementById('panelCloseBtn'),
+  moveBtn: document.getElementById('moveBtn'),
   panelName: document.getElementById('panelName'),
   panelBadge: document.getElementById('panelBadge'),
   panelStats: document.getElementById('panelStats'),
@@ -1957,6 +1958,7 @@ const state = {
   coreHp: CORE_MAX_HP,
   buildType: null,
   selectedTower: null,
+  moveArmedTower: null, /* phase 43: Rover waiting for destination click */
   hoverCol: -1,
   hoverRow: -1,
   hoverValid: false,
@@ -4656,6 +4658,7 @@ scene.add(rangeRing);
 
 function setBuild(type) {
   disarmEmp();
+  state.moveArmedTower = null;
   state.buildType = type;
   state.selectedTower && selectTower(null);
   shopCards.forEach((c) => c.classList.toggle('selected', c.dataset.type === type));
@@ -4676,6 +4679,7 @@ function clearBuild() {
 
 function selectTower(tower) {
   state.selectedTower = tower;
+  state.moveArmedTower = null;
   if (!tower) {
     el.towerPanel.classList.add('hidden');
     rangeRing.visible = false;
@@ -4688,7 +4692,23 @@ function selectTower(tower) {
   rangeRing.position.set(tower.mesh.position.x, 0.36, tower.mesh.position.z);
   rangeRing.scale.set(tower.range, tower.range, 1);
   updatePanel();
-  if (tower.def.mobile) setHint('ROVER SELECTED — CLICK A FREE CELL TO MOVE IT THERE');
+  if (tower.def.mobile) setHint('ROVER SELECTED — PRESS MOVE ROVER (OR DOUBLE-CLICK IT)');
+}
+
+/* phase 43 (Ramzi): moving the Rover must not fight the panel. MOVE (or a
+   double-click on the Rover) closes the panel and arms the destination
+   click; the next free-cell click routes it and the panel stays closed. */
+function armRoverMove(tower) {
+  if (!tower || !tower.def.mobile) return;
+  state.selectedTower = tower;
+  state.moveArmedTower = tower;
+  clearBuild();
+  el.towerPanel.classList.add('hidden');
+  rangeRing.visible = true;
+  rangeRing.position.set(tower.mesh.position.x, 0.36, tower.mesh.position.z);
+  rangeRing.scale.set(tower.range, tower.range, 1);
+  setHint('MOVE ROVER — CLICK A FREE CELL TO SEND IT THERE · ESC TO CANCEL');
+  Audio.ui();
 }
 
 function upgradeGainText(t) {
@@ -4747,7 +4767,7 @@ function updatePanel() {
     else if (d.slow) rows.push(`<div>SLOW <b>${Math.round(t.slow * adaptMul * 100)}%${adaptTag} \u00b7 ${t.slowDur.toFixed(1)}s</b></div>`);
     else rows.push(`<div>TARGETS <b>1</b></div>`);
   }
-  if (d.mobile) rows.push(`<div>MOBILITY <b>${t.movePath && t.movePath.length ? 'MOVING' : 'CLICK FREE CELL'}</b></div>`);
+  if (d.mobile) rows.push(`<div>MOBILITY <b>${t.movePath && t.movePath.length ? 'MOVING' : 'PRESS MOVE'}</b></div>`);
   rows.push(`<div>RESIST <b style="color:${t.immune ? '#8dff9e' : (t.resist > BASE_RESIST ? '#8dff9e' : '#ffc25a')}">${resistLabel(t)}</b></div>`);
 
   let stateText = 'NOMINAL';
@@ -4758,6 +4778,7 @@ function updatePanel() {
   rows.push(`<div style="grid-column:1/-1">STATE <b style="color:${t.compromised ? '#ff4a63' : '#8dff9e'}">${stateText}</b></div>`);
   el.panelStats.innerHTML = rows.join('');
 
+  el.moveBtn.classList.toggle('hidden', !d.mobile);
   el.ruleLabel.classList.toggle('hidden', !!d.support);
   el.ruleRow.classList.toggle('hidden', !!d.support);
   ruleButtons.forEach((b) => {
@@ -5312,8 +5333,8 @@ function updateGhost() {
 
   if (!state.buildType || !inBounds || !state.running || state.over) {
     Object.keys(ghosts).forEach((k) => { ghosts[k].group.visible = false; });
-    const sel = state.selectedTower;
-    if (!state.buildType && sel && sel.def.mobile && inBounds && state.running && !state.over &&
+    const sel = state.moveArmedTower || state.selectedTower;
+    if (!state.buildType && sel && sel.def.mobile && state.moveArmedTower && inBounds && state.running && !state.over &&
         !(col === sel.col && row === sel.row)) {
       const ok = canBuildAt(col, row) && !!findRoverRoute(sel, col, row);
       const p = cellToWorld(col, row);
@@ -5350,6 +5371,7 @@ function groundPoint(clientX, clientY) {
   return raycaster.ray.intersectPlane(groundPlane, pt) ? pt : null;
 }
 
+let lastTowerClick = { tower: null, at: 0 };
 function handleClick(clientX, clientY) {
   if (!state.running || state.over) return;
   if (state.empArmed) {
@@ -5366,24 +5388,35 @@ function handleClick(clientX, clientY) {
     tryPlaceAt(col, row);
     return;
   }
-  /* ROVER: with it selected, clicking a free cell drives it there */
-  const sel = state.selectedTower;
-  if (!state.buildType && sel && sel.def.mobile && !existing) {
-    if (orderRoverMove(sel, col, row)) {
+  /* ROVER move (phase 43): only when armed via MOVE / double-click, so a
+     plain selection click never fights the open panel. Destination click
+     routes it and the panel stays closed. */
+  const armed = state.moveArmedTower;
+  if (!state.buildType && armed && !existing) {
+    if (orderRoverMove(armed, col, row)) {
       Audio.ui();
       setHint('ROVER MOVING — IT KEEPS FIRING ON THE WAY');
-      updatePanel();
+      state.moveArmedTower = null;
+      state.selectedTower = null;
+      el.towerPanel.classList.add('hidden');
+      rangeRing.visible = false;
     } else {
       Audio.error();
-      setHint('ROVER CANNOT REACH THERE \u2014 NO ROUTE AROUND THE PATH');
+      setHint('ROVER CANNOT REACH THERE \u2014 PICK ANOTHER FREE CELL · ESC TO CANCEL');
     }
     return;
   }
 
   if (existing) {
+    const now = performance.now();
+    const isDouble = existing.def.mobile && lastTowerClick.tower === existing &&
+      now - lastTowerClick.at < 650;
+    lastTowerClick = { tower: existing, at: now };
+    if (isDouble) { armRoverMove(existing); return; }
     selectTower(existing);
     Audio.ui();
   } else {
+    lastTowerClick = { tower: null, at: 0 };
     selectTower(null);
   }
 }
@@ -5410,6 +5443,11 @@ canvas.addEventListener('pointerup', (e) => {
   handleClick(e.clientX, e.clientY);
 });
 
+canvas.addEventListener('dblclick', (e) => {
+  updateHoverCell(e.clientX, e.clientY);
+  const t = towerAt.get(state.hoverCol + ',' + state.hoverRow);
+  if (t && t.def.mobile) armRoverMove(t);
+});
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 canvas.addEventListener('pointermove', (e) => {
   pointerInside = true;
@@ -5473,6 +5511,12 @@ el.upgradeBtn.addEventListener('click', () => {
 el.panelCloseBtn.addEventListener('click', () => {
   selectTower(null);
   Audio.ui();
+});
+
+/* phase 43: MOVE closes the panel and arms destination click */
+el.moveBtn.addEventListener('click', () => {
+  Audio.init();
+  armRoverMove(state.selectedTower);
 });
 
 /* sell — 60% of everything invested in the tower (base + upgrades) */
