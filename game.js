@@ -2005,8 +2005,12 @@ function adaptedLabel() {
   return pct + name + ' DMG';
 }
 
-/* phase 30: rule cards — pick 1 of 3 after each cleared wave (not final).
-   Every card is a gain AND a loss; effects stack for the rest of the level. */
+/* phase 30/38: rule cards — pick 1 of 3 after each cleared wave (not final).
+   Phase 38 (Ramzi): the offer is a compact non-blocking side panel. It never
+   freezes the game, disables START WAVE, or hijacks build keys 1-5; it stays
+   visible through the next wave until picked, or is replaced when that wave
+   is cleared. Pick by click or keys 6/7/8. Every card is a gain AND a loss;
+   effects stack for the rest of the level. */
 const RULE_CARDS = [
   { key: 'overdrive', name: 'OVERDRIVE', gain: '+25% tower damage', loss: '\u221215% tower range',
     apply: (r) => { r.damageMul *= 1.25; r.rangeMul *= 0.85; } },
@@ -2031,21 +2035,20 @@ function towerCost(type) { return Math.round(TOWER_TYPES[type].cost * state.rule
 function abilityCd(kind) { return ABILITIES[kind].cd * state.rules.abilityCdMul; }
 
 function offerRuleChoice() {
-  if (state.choiceOpen || state.over) return;
+  if (state.over) return; /* an unpicked offer is replaced by the new one */
   const pool = RULE_CARDS.slice();
   const picks = [];
   while (picks.length < 3 && pool.length) {
     picks.push(pool.splice(Math.floor(Math.random() * pool.length), 1)[0]);
   }
   state.pendingChoices = picks;
-  state.choiceOpen = true;
-  disarmEmp(); clearBuild(); selectTower(null);
+  state.choiceOpen = true; /* pending offer only — gameplay is NOT blocked */
   el.ruleCards.innerHTML = '';
   picks.forEach((card, i) => {
     const btn = document.createElement('button');
     btn.className = 'rule-card';
     btn.dataset.index = String(i);
-    btn.innerHTML = '<span class="rule-card-key">' + (i + 1) + '</span>' +
+    btn.innerHTML = '<span class="rule-card-key">' + (i + 6) + '</span>' +
       '<div class="rule-card-name">' + card.name + '</div>' +
       '<div class="rule-gain">\u25b2 ' + card.gain + '</div>' +
       '<div class="rule-loss">\u25bc ' + card.loss + '</div>';
@@ -4496,7 +4499,7 @@ function buildWaveQueue(data) {
 }
 
 function startWave() {
-  if (!state.running || state.over || state.choiceOpen || wave.active || wave.index >= WAVES_PER_LEVEL) return;
+  if (!state.running || state.over || wave.active || wave.index >= WAVES_PER_LEVEL) return;
   tutorialOnWaveStart();
   wave.index++;
   const data = WAVE_TABLE[wave.index - 1];
@@ -4573,7 +4576,7 @@ function updateWave(dt) {
       TOWER_TYPES[adapted].name + ' (' + adaptedLabel() + ') \u2014 diversify!', 'bad');
     Audio.waveClear();
     syncUI();
-    offerRuleChoice(); /* phase 30: hard choice between waves */
+    offerRuleChoice(); /* phase 38: non-blocking offer, game keeps running */
   }
 }
 
@@ -5025,7 +5028,7 @@ function syncUI() {
     waveDisabled = true;
   } else {
     waveLabel = 'START WAVE ' + (wave.index + 1);
-    waveDisabled = !state.running || state.over || state.choiceOpen;
+    waveDisabled = !state.running || state.over;
   }
   if (lastUI.waveLabel !== waveLabel) {
     lastUI.waveLabel = waveLabel;
@@ -5487,7 +5490,7 @@ el.speedBtn.addEventListener('click', () => {
 });
 
 function togglePause() {
-  if (!state.running || state.over || state.choiceOpen) return;
+  if (!state.running || state.over) return;
   state.paused = !state.paused;
   Audio.ui();
   syncUI();
@@ -5509,7 +5512,6 @@ el.muteBtn.addEventListener('click', () => {
 let lastEscapeHandledAt = 0;
 let lastEscapeKeydownAt = -10000;
 function handleEscape(e, isKeyup) {
-  if (state.choiceOpen) return; /* a rule must be picked — no softlock, no skip */
   const now = performance.now();
   /* keyup is only a fallback for a missed keydown: if this press's keydown
      was handled (however slow the session), its keyup must not re-fire */
@@ -5540,13 +5542,12 @@ window.addEventListener('keyup', (e) => { if (isEscape(e)) handleEscape(e, true)
 
 window.addEventListener('keydown', (e) => {
   if (isEscape(e)) return; /* handled above */
-  if (state.choiceOpen) {
-    if (e.key === '1' || e.key === '2' || e.key === '3') {
-      e.preventDefault();
-      Audio.init();
-      pickRule(Number(e.key) - 1);
-    }
-    return; /* nothing else while choosing */
+  /* phase 38: rule offer uses 6/7/8 so build keys 1-5 always keep working */
+  if (state.choiceOpen && (e.key === '6' || e.key === '7' || e.key === '8')) {
+    e.preventDefault();
+    Audio.init();
+    pickRule(Number(e.key) - 6);
+    return;
   }
   if (!state.running) return;
   if (e.code === 'Space') {
@@ -5610,7 +5611,7 @@ function clearWorld() {
 }
 
 function winGame() {
-  state.choiceOpen = false; el.ruleChoice.classList.add('hidden');
+  state.choiceOpen = false; state.pendingChoices = []; el.ruleChoice.classList.add('hidden');
   disarmEmp(); clearHint(); hideBanner();
   state.over = true;
   state.won = true;
@@ -5650,7 +5651,7 @@ function winGame() {
 
 function loseGame() {
   if (state.over) return;
-  state.choiceOpen = false; el.ruleChoice.classList.add('hidden');
+  state.choiceOpen = false; state.pendingChoices = []; el.ruleChoice.classList.add('hidden');
   disarmEmp(); clearHint(); hideBanner();
   state.over = true;
   state.won = false;
@@ -5868,7 +5869,7 @@ function animate() {
   requestAnimationFrame(animate);
   const raw = Math.min(clock.getDelta(), 0.06);
 
-  if (state.running && !state.paused && !state.over && !state.choiceOpen) {
+  if (state.running && !state.paused && !state.over) {
     try {
       update(raw * state.speed);
     } catch (err) {
