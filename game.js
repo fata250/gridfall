@@ -2179,6 +2179,133 @@ function renderActiveRules() {
   el.activeRules.classList.toggle('hidden', state.activeRules.length === 0);
 }
 
+// phase 46: objectives & districts (player feedback)
+const Objectives = (() => {
+    const objectives = [];
+    const completed = new Set();
+    let coreHpSnapshot = 0;
+    const builtTypes = new Set();
+    const builtQuadrants = new Set();
+    let panelEl = null;
+
+    const LEVEL_CONFIG = {
+        1: ['FLAWLESS', 'DIVERSITY', 'SECTORS'],
+        2: ['SECTORS', 'HUNTER', 'FLAWLESS'],
+        3: ['DIVERSITY', 'ECONOMY', 'HUNTER'],
+        4: ['FLAWLESS', 'SECTORS', 'HUNTER']
+    };
+
+    const getQuadrant = (col, row) => {
+        if (col < 8 && row < 5) return 'NW';
+        if (col >= 8 && row < 5) return 'NE';
+        if (col < 8 && row >= 5) return 'SW';
+        if (col >= 8 && row >= 5) return 'SE';
+        return null;
+    };
+
+    const checkFlawless = () => state.coreHp === coreHpSnapshot;
+    const checkDiversity = () => builtTypes.size >= 3;
+    const checkSectors = () => builtQuadrants.size >= 3;
+    const checkHunter = () => state.kills >= (20 + 10 * LEVEL_ID);
+    const checkEconomy = () => state.credits >= 250;
+
+    const complete = (id, reward) => {
+        if (completed.has(id)) return;
+        completed.add(id);
+        state.credits += reward;
+        state.creditsEarned += reward;
+        const o = objectives.find(x => x.id === id); addLog('🎯 Objective complete: ' + (o ? o.desc : id) + ' (+' + reward + ' credits)', 'good');
+        syncUI();
+        render();
+    };
+
+    const render = () => {
+        if (!panelEl) return;
+        const doneCount = completed.size;
+        const districts = ['NW', 'NE', 'SW', 'SE'].map(d => builtQuadrants.has(d) ? d : '•').join(' ');
+        let html = `<h3>OBJECTIVES</h3><div class="districts">Districts: ${districts}</div>`;
+        objectives.forEach(obj => {
+            const isDone = completed.has(obj.id);
+            let progress = '';
+            if (obj.id === 'DIVERSITY') progress = `${builtTypes.size}/3`;
+            if (obj.id === 'SECTORS') progress = `${builtQuadrants.size}/3`;
+            if (obj.id === 'HUNTER') progress = `${state.kills}/${20 + 10 * LEVEL_ID}`;
+            if (obj.id === 'ECONOMY') progress = `${state.credits}/250`;
+
+            html += `<div class="row ${isDone ? 'done' : ''}"><span>${isDone ? '☑' : '☐'} ${obj.desc} ${progress}</span><span>+${obj.reward}◆</span></div>`;
+        });
+        panelEl.innerHTML = html;
+    };
+
+    const init = () => {
+        const ids = LEVEL_CONFIG[LEVEL_ID] || [];
+        objectives.length = 0;
+        ids.forEach(id => {
+            let reward = 0;
+            let name = id;
+            let desc = '';
+            if (id === 'FLAWLESS') { reward = 40; name = 'FLAWLESS'; desc = 'Clear a wave, no core damage'; }
+            if (id === 'DIVERSITY') { reward = 30; name = 'DIVERSITY'; desc = 'Build 3 tower types'; }
+            if (id === 'SECTORS') { reward = 40; name = 'SECTORS'; desc = 'Build in 3 districts'; }
+            if (id === 'HUNTER') { reward = 30; name = 'HUNTER'; desc = `Destroy ${20 + 10 * LEVEL_ID} hostiles`; }
+            if (id === 'ECONOMY') { reward = 25; name = 'ECONOMY'; desc = 'Hold 250 credits'; }
+            objectives.push({ id, name, desc, reward });
+        });
+
+        const style = document.createElement('style');
+        style.textContent = `#objectivesPanel { position:absolute; left:14px; top:150px; width:215px; pointer-events:none; z-index:10; font-family:monospace; font-size:11px; color:#74efff; background:rgba(10,14,28,.82); padding:8px; border-radius:4px; border:1px solid #74efff33; } #objectivesPanel h3 { margin:0 0 6px 0; font-size:12px; text-transform:uppercase; letter-spacing:1px; border-bottom:1px solid #74efff44; padding-bottom:4px; } #objectivesPanel .districts { font-size:10px; color:#74efff88; margin-bottom:6px; } #objectivesPanel .row { display:flex; justify-content:space-between; margin-bottom:3px; } #objectivesPanel .row.done { color:#8dff9e; } #objectivesPanel .reward { color:#74efff88; margin-left:8px; }`;
+        document.head.appendChild(style);
+
+        panelEl = document.createElement('div');
+        panelEl.id = 'objectivesPanel';
+        hudEl.appendChild(panelEl);
+        render();
+    };
+
+    init();
+    return {
+        onWaveStart: () => { coreHpSnapshot = state.coreHp; render(); },
+        onWaveCleared: () => {
+            const obj = objectives.find(o => o.id === 'FLAWLESS');
+            if (obj && !completed.has('FLAWLESS') && checkFlawless()) complete('FLAWLESS', obj.reward);
+            const objEco = objectives.find(o => o.id === 'ECONOMY');
+            if (objEco && !completed.has('ECONOMY') && checkEconomy()) complete('ECONOMY', objEco.reward);
+            render();
+        },
+        onTowerBuilt: (type, col, row) => {
+            builtTypes.add(type);
+            const q = getQuadrant(col, row);
+            if (q) builtQuadrants.add(q);
+            
+            const objDiv = objectives.find(o => o.id === 'DIVERSITY');
+            if (objDiv && !completed.has('DIVERSITY') && checkDiversity()) complete('DIVERSITY', objDiv.reward);
+            
+            const objSec = objectives.find(o => o.id === 'SECTORS');
+            if (objSec && !completed.has('SECTORS') && checkSectors()) complete('SECTORS', objSec.reward);
+            
+            const objEco = objectives.find(o => o.id === 'ECONOMY');
+            if (objEco && !completed.has('ECONOMY') && checkEconomy()) complete('ECONOMY', objEco.reward);
+            
+            render();
+        },
+        onKill: () => {
+            const objHunter = objectives.find(o => o.id === 'HUNTER');
+            if (objHunter && !completed.has('HUNTER') && checkHunter()) complete('HUNTER', objHunter.reward);
+            const objEco = objectives.find(o => o.id === 'ECONOMY');
+            if (objEco && !completed.has('ECONOMY') && checkEconomy()) complete('ECONOMY', objEco.reward);
+            render();
+        },
+        summary: () => ({ done: completed.size, total: objectives.length, text: `${completed.size}/${objectives.length}` }),
+        stars: () => {
+            const done = completed.size;
+            const total = objectives.length;
+            let s = 1;
+            if (done >= 2) s++;
+            if (done === total && state.coreHp >= 50) s++;
+            return '★'.repeat(Math.min(s, 3)) + '☆'.repeat(3 - Math.min(s, 3));
+        }
+    };
+})();
 const enemies = [];
 const towers = [];
 const towerAt = new Map(); // "col,row" -> tower
@@ -4347,6 +4474,7 @@ function killEnemy(e, reward) {
     state.credits += rewardCr;
     state.creditsEarned += rewardCr;
     state.kills++;
+    Objectives.onKill();
     if (!e.def.boss) Audio.death(e.kind);
   }
   if (e.def.boss) {
@@ -4603,6 +4731,7 @@ function startWave() {
   wave.active = true;
   wave.bossAt = data.boss ? data.boss.at : 0;
   wave.bossPending = !!data.boss;
+  Objectives.onWaveStart();
   if (state.adaptedType) {
     showBanner('\u26a0 ENEMIES ADAPTED', 'WAVE ' + wave.index + '/' + WAVES_PER_LEVEL +
       ' \u00b7 RESISTANT TO ' + TOWER_TYPES[state.adaptedType].name +
@@ -4658,6 +4787,7 @@ function updateWave(dt) {
     wave.active = false;
     Audio.setWaveActive(false);
     state.wavesCleared = wave.index;
+    Objectives.onWaveCleared();
     if (wave.index >= WAVES_PER_LEVEL) {
       winGame();
       return;
@@ -4907,6 +5037,7 @@ function tryPlaceAt(col, row) {
   state.credits -= cost;
   state.towersBuilt++;
   const tower = createTower(type, col, row);
+  Objectives.onTowerBuilt(type, col, row);
   tower.invested = cost;
   tower.mesh.scale.setScalar(0.4);
   tower.buildT = 0;
@@ -5812,7 +5943,9 @@ function fillEndStats() {
     ['WAVES CLEARED', state.wavesCleared + '/' + WAVES_PER_LEVEL],
     ['HOSTILES DOWN', String(state.kills)],
     ['CREDITS EARNED', String(state.creditsEarned)],
-    ['CORE INTEGRITY', Math.ceil(state.coreHp) + '%']
+    ['CORE INTEGRITY', Math.ceil(state.coreHp) + '%'],
+    ['OBJECTIVES', Objectives.summary().text],
+    ['RATING', state.won ? Objectives.stars() : '☆☆☆']
   ].map(([k, v]) => `<div>${k}<b>${v}</b></div>`).join('');
 }
 
